@@ -672,6 +672,148 @@ app.post('/api/ocr-ktp', async (req: Request, res: Response) => {
   });
 });
 
+// Server-side Admin/Manager-only full OCR for Employee KTP & KK dossier
+app.post('/api/ocr-employee-doc', requireAdmin, async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(ocrAttempts, ip, 20, 60 * 1000)) {
+    res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak permintaan OCR. Tunggu sebentar lalu coba lagi.',
+    });
+    return;
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      ok: false,
+      error: 'Layanan OCR belum aktif karena GEMINI_API_KEY belum tersedia di server. Silakan isi manual.',
+    });
+    return;
+  }
+
+  const parsed = ocrSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      ok: false,
+      error: 'Data gambar dokumen karyawan tidak valid atau terlalu besar.',
+    });
+    return;
+  }
+
+  const rawB64 = parsed.data.imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const isKk = parsed.data.docType === 'KK';
+  const prompt = isKk
+    ? 'Ekstrak seluruh informasi yang terbaca jelas dari foto Kartu Keluarga (KK) Indonesia ini meski miring, vertikal, atau terbalik: noKk (16 digit angka), namaKepalaKeluarga, alamatKtp (jalan/dusun tanpa RT/RW bila terpisah), rtRw, kelurahan, kecamatan, kotaKabupaten, kodePos, serta nik/nama/tempatLahir/tanggalLahir/jenisKelamin/agama/statusPerkawinan/pendidikan untuk baris kepala keluarga atau anggota pertama jika jelas. Kembalikan string kosong jika tidak terbaca.'
+    : 'Ekstrak seluruh informasi yang terbaca jelas dari foto e-KTP Indonesia ini meski miring, vertikal, atau terbalik: nik (16 digit angka), nama lengkap, tempatLahir, tanggalLahir (format YYYY-MM-DD jika lengkap), jenisKelamin ("Laki-laki" atau "Perempuan"), golonganDarah, alamatKtp (jalan/dusun), rtRw (mis. 001/002), kelurahan, kecamatan, kotaKabupaten, agama, statusPerkawinan. Kembalikan string kosong jika tidak terbaca.';
+
+  const result = await runGeminiJsonOcr<{
+    nik?: string;
+    noKk?: string;
+    nama?: string;
+    namaKepalaKeluarga?: string;
+    tempatLahir?: string;
+    tanggalLahir?: string;
+    jenisKelamin?: string;
+    golonganDarah?: string;
+    agama?: string;
+    statusPerkawinan?: string;
+    pendidikan?: string;
+    alamatKtp?: string;
+    rtRw?: string;
+    kelurahan?: string;
+    kecamatan?: string;
+    kotaKabupaten?: string;
+    kodePos?: string;
+  }>({
+    systemInstruction:
+      'Anda adalah pembaca OCR dokumen HR & kependudukan Indonesia yang sangat teliti. Kembalikan hanya data yang benar-benar terlihat di dokumen tanpa menebak angka atau teks. Hasilkan JSON sesuai skema.',
+    prompt,
+    mimeType: parsed.data.mimeType,
+    rawB64,
+    thinkingLevel: 'low',
+    schema: {
+      type: 'object',
+      properties: {
+        nik: { type: 'string' },
+        noKk: { type: 'string' },
+        nama: { type: 'string' },
+        namaKepalaKeluarga: { type: 'string' },
+        tempatLahir: { type: 'string' },
+        tanggalLahir: { type: 'string', description: 'YYYY-MM-DD jika terbaca lengkap' },
+        jenisKelamin: { type: 'string', description: 'Laki-laki, Perempuan, atau string kosong' },
+        golonganDarah: { type: 'string' },
+        agama: { type: 'string' },
+        statusPerkawinan: { type: 'string' },
+        pendidikan: { type: 'string' },
+        alamatKtp: { type: 'string' },
+        rtRw: { type: 'string' },
+        kelurahan: { type: 'string' },
+        kecamatan: { type: 'string' },
+        kotaKabupaten: { type: 'string' },
+        kodePos: { type: 'string' },
+      },
+      required: [
+        'nik',
+        'noKk',
+        'nama',
+        'namaKepalaKeluarga',
+        'tempatLahir',
+        'tanggalLahir',
+        'jenisKelamin',
+        'golonganDarah',
+        'agama',
+        'statusPerkawinan',
+        'pendidikan',
+        'alamatKtp',
+        'rtRw',
+        'kelurahan',
+        'kecamatan',
+        'kotaKabupaten',
+        'kodePos',
+      ],
+    },
+  });
+
+  if (!result.ok) {
+    res.status(502).json({ ok: false, error: result.error });
+    return;
+  }
+
+  const d = result.data;
+  const jkRaw = String(d.jenisKelamin || '').toLowerCase();
+  const jenisKelamin = jkRaw.includes('perempuan') || jkRaw === 'p'
+    ? 'Perempuan'
+    : jkRaw.includes('laki') || jkRaw === 'l'
+      ? 'Laki-laki'
+      : '';
+  const tglRaw = String(d.tanggalLahir || '').trim();
+  const tanggalLahir = /^\d{4}-\d{2}-\d{2}$/.test(tglRaw) ? tglRaw : '';
+
+  res.json({
+    ok: true,
+    model: result.model,
+    data: {
+      nik: String(d.nik || '').replace(/\D/g, '').slice(0, 16),
+      noKk: String(d.noKk || '').replace(/\D/g, '').slice(0, 16),
+      nama: String(d.nama || '').trim().slice(0, 120),
+      namaKepalaKeluarga: String(d.namaKepalaKeluarga || '').trim().slice(0, 120),
+      tempatLahir: String(d.tempatLahir || '').trim().slice(0, 80),
+      tanggalLahir,
+      jenisKelamin,
+      golonganDarah: String(d.golonganDarah || '').trim().slice(0, 8),
+      agama: String(d.agama || '').trim().slice(0, 40),
+      statusPerkawinan: String(d.statusPerkawinan || '').trim().slice(0, 40),
+      pendidikan: String(d.pendidikan || '').trim().slice(0, 60),
+      alamatKtp: String(d.alamatKtp || '').trim().slice(0, 220),
+      rtRw: String(d.rtRw || '').trim().slice(0, 20),
+      kelurahan: String(d.kelurahan || '').trim().slice(0, 80),
+      kecamatan: String(d.kecamatan || '').trim().slice(0, 80),
+      kotaKabupaten: String(d.kotaKabupaten || '').trim().slice(0, 80),
+      kodePos: String(d.kodePos || '').replace(/\D/g, '').slice(0, 10),
+    },
+  });
+});
+
 // Server-side OCR for Close Shift receipt (STRUK) & PLN electricity token meter (TOKEN)
 app.post('/api/ocr-shift', async (req: Request, res: Response) => {
   const ip = getClientIp(req);
@@ -1448,8 +1590,66 @@ app.get('/api/live/ping', (_req: Request, res: Response) => {
   });
 });
 
-app.get('/api/live/state', (_req: Request, res: Response) => {
+const EMPLOYEE_PII_FIELDS = [
+  'nik',
+  'noKk',
+  'namaKepalaKeluarga',
+  'ktpPhoto',
+  'kkPhoto',
+  'ktpDriveUrl',
+  'kkDriveUrl',
+  'faceDriveUrl',
+  'ocrUpdatedAt',
+  'tempatLahir',
+  'tanggalLahir',
+  'jenisKelamin',
+  'agama',
+  'statusPerkawinan',
+  'golonganDarah',
+  'pendidikan',
+  'jurusan',
+  'alamatKtp',
+  'rtRw',
+  'kelurahan',
+  'kecamatan',
+  'kotaKabupaten',
+  'kodePos',
+  'phone',
+  'email',
+  'emergencyName',
+  'emergencyRelation',
+  'emergencyPhone',
+  'homeAddress',
+  'homeLat',
+  'homeLng',
+  'homeSharelocUrl',
+  'tanggalMulaiKerja',
+  'bankName',
+  'noRekening',
+  'npwp',
+  'bpjsKesehatan',
+  'bpjsKetenagakerjaan',
+  'bpjs',
+  'catatanHr',
+] as const;
+
+function sanitizeStateForViewer(state: LiveAppSnapshot, isAdmin: boolean): LiveAppSnapshot {
+  if (isAdmin) return state;
+  return {
+    ...state,
+    employees: (state.employees || []).map((emp) => {
+      const copy: Record<string, unknown> = { ...emp };
+      for (const field of EMPLOYEE_PII_FIELDS) {
+        delete copy[field];
+      }
+      return copy;
+    }),
+  };
+}
+
+app.get('/api/live/state', (req: Request, res: Response) => {
   const central = getCentralGasConfig();
+  const isAdminSession = Boolean(getValidSession(req));
   res.json({
     ok: true,
     serverBootId: LIVE_SERVER_BOOT_ID,
@@ -1464,7 +1664,7 @@ app.get('/api/live/state', (_req: Request, res: Response) => {
     deletedEmployeeIds: liveStore.deletedEmployeeIds,
     deletedArchiveIds: liveStore.deletedArchiveIds,
     deletedRequestIds: liveStore.deletedRequestIds,
-    state: liveStore.state,
+    state: sanitizeStateForViewer(liveStore.state, isAdminSession),
     onlineUsers: getOnlineUsersList(),
   });
 });
@@ -2207,7 +2407,17 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
     activeShift: liveStore.state.activeShift,
     shiftSettings: liveStore.state.shiftSettings,
     ...(flags?.changedMemberIds?.length ? { members: liveStore.state.members } : {}),
-    ...(empMerge.changedItems.length ? { employees: empMerge.changedItems } : {}),
+    ...(empMerge.changedItems.length
+      ? {
+          employees: empMerge.changedItems.map((emp) => {
+            const copy: Record<string, unknown> = { ...emp };
+            for (const field of EMPLOYEE_PII_FIELDS) {
+              delete copy[field];
+            }
+            return copy;
+          }),
+        }
+      : {}),
     ...(inc.loans?.length ? { loans: liveStore.state.loans } : {}),
     ...(trxMerge.changedItems.length ? { transactions: trxMerge.changedItems } : {}),
     ...(subMerge.changedItems.length ? { subsidyRecords: subMerge.changedItems } : {}),

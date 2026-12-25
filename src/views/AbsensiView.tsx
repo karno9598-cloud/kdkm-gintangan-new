@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock,
   Edit3,
+  FileScan,
   FileText,
   ImagePlus,
   Lock,
@@ -67,6 +68,10 @@ import {
   WEEK_DAY_OPTIONS,
 } from '../lib/schedule';
 import { Modal } from '../components/Modal';
+import {
+  EmployeeDossierModal,
+  type EmployeeDossierPatch,
+} from '../components/EmployeeDossierModal';
 
 export interface EmployeeScheduleSavePayload {
   id?: string;
@@ -102,12 +107,14 @@ interface AbsensiViewProps {
   loginLogs?: LoginLog[];
   adminRequests?: AdminRequest[];
   isAdmin?: boolean;
+  adminToken?: string | null;
   readOnly: boolean;
   activeUserName?: string;
   activeUserPosition?: string;
   subTab?: 'gps' | 'jadwal' | 'request';
   onSubTabChange?: (tab: 'gps' | 'jadwal' | 'request') => void;
   onSaveEmployee?: (payload: EmployeeScheduleSavePayload) => void;
+  onSaveEmployeeDossier?: (employeeId: string, patch: EmployeeDossierPatch) => void;
   onToggleDateSchedule?: (
     employeeId: string,
     dateKey: string,
@@ -169,12 +176,14 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
   loginLogs = [],
   adminRequests = [],
   isAdmin = false,
+  adminToken = null,
   readOnly,
   activeUserName = '',
   activeUserPosition = '',
   subTab,
   onSubTabChange,
   onSaveEmployee,
+  onSaveEmployeeDossier,
   onToggleDateSchedule,
   onSwapSchedules,
   onApplyRandomSchedule,
@@ -233,6 +242,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
   const [overrideShift, setOverrideShift] = useState<string>('Shift Pagi');
   const [overrideNote, setOverrideNote] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
+  const [dossierTarget, setDossierTarget] = useState<Employee | null>(null);
   const [randomModalOpen, setRandomModalOpen] = useState(false);
   const [randomPreview, setRandomPreview] = useState<RandomizedWeeklyScheduleResult | null>(null);
   const [swapModalOpen, setSwapModalOpen] = useState(false);
@@ -1581,18 +1591,38 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                                   <strong className="text-slate-700">{weeklyStats.totalHours} jam/mgg</strong>
                                 </p>
                                 {isAdmin && (
-                                  <p
-                                    className={`text-[10px] font-semibold mt-0.5 ${
-                                      emp.photo ? 'text-emerald-700' : 'text-amber-700'
-                                    }`}
-                                  >
-                                    {emp.photo ? 'Foto scan wajah aktif' : 'Belum ada foto wajah'}
-                                  </p>
+                                  <div className="mt-0.5 space-y-0.5">
+                                    <p
+                                      className={`text-[10px] font-semibold ${
+                                        emp.photo ? 'text-emerald-700' : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {emp.photo ? 'Foto scan wajah aktif' : 'Belum ada foto wajah'}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 tabular-nums">
+                                      Berkas:{' '}
+                                      <span className={emp.ktpPhoto || emp.ktpDriveUrl ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                                        KTP
+                                      </span>{' '}
+                                      ·{' '}
+                                      <span className={emp.kkPhoto || emp.kkDriveUrl ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                                        KK
+                                      </span>{' '}
+                                      ·{' '}
+                                      <span className={emp.phone ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                                        HP
+                                      </span>{' '}
+                                      ·{' '}
+                                      <span className={emp.homeSharelocUrl || (emp.homeLat != null && emp.homeLng != null) ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                                        Maps
+                                      </span>
+                                    </p>
+                                  </div>
                                 )}
                               </div>
                             </div>
                             {canManageSchedule && (
-                              <div className="mt-2 flex items-center gap-1.5">
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => openEditEmployeeModal(emp)}
@@ -1600,6 +1630,15 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                                 >
                                   <Edit3 className="w-3 h-3" />
                                   Atur Pola
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDossierTarget(emp)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                                  title={`Upload KTP, KK, OCR, kontak & shareloc ${emp.name}`}
+                                >
+                                  <FileScan className="w-3 h-3" />
+                                  Data / OCR
                                 </button>
                                 <button
                                   type="button"
@@ -3366,6 +3405,18 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
           </div>
         </form>
       </Modal>
+
+      {canManageSchedule && isAdmin && onSaveEmployeeDossier && (
+        <EmployeeDossierModal
+          open={Boolean(dossierTarget)}
+          employee={dossierTarget}
+          adminToken={adminToken}
+          onClose={() => setDossierTarget(null)}
+          onSaveDossier={onSaveEmployeeDossier}
+          onOpenPhoto={onOpenPhoto}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 };

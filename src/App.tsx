@@ -107,6 +107,7 @@ import { LiveMonitorModal } from './components/LiveMonitorModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import { PhotoModal } from './components/PhotoModal';
 import { Modal } from './components/Modal';
+import type { EmployeeDossierPatch } from './components/EmployeeDossierModal';
 import { DashboardView } from './views/DashboardView';
 import { POSView } from './views/POSView';
 import { SimpanPinjamView } from './views/SimpanPinjamView';
@@ -1867,6 +1868,56 @@ export default function App() {
           : `Karyawan ${payload.name} & jadwal kerjanya berhasil ditambahkan.`
       );
     }
+  };
+
+  const handleSaveEmployeeDossier = (employeeId: string, patch: EmployeeDossierPatch) => {
+    if (!isAdminAuthenticated || readOnly) {
+      notify('Hanya Manager (Admin) yang dapat mengelola data lengkap & OCR karyawan.', 'error');
+      return;
+    }
+    const prev = stateRef.current;
+    const list = prev.employees || [];
+    const target = list.find((e) => e.id === employeeId);
+    if (!target) {
+      notify('Data karyawan tidak ditemukan.', 'error');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const updatedEmp: Employee = {
+      ...target,
+      ...patch,
+      updatedAt: nowIso,
+      syncStatus: 'pending',
+    };
+    const updatedEmployees = list.map((e) => (e.id === employeeId ? updatedEmp : e));
+    const docSummary = [
+      updatedEmp.ktpPhoto ? 'KTP' : '',
+      updatedEmp.kkPhoto ? 'KK' : '',
+      updatedEmp.phone ? 'HP' : '',
+      updatedEmp.emergencyPhone ? 'Darurat' : '',
+      updatedEmp.homeSharelocUrl || (updatedEmp.homeLat != null && updatedEmp.homeLng != null)
+        ? 'Shareloc'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const next = appendAudit(
+      { ...prev, employees: updatedEmployees },
+      'Update Data Lengkap & OCR Karyawan',
+      employeeId,
+      `${updatedEmp.name} (${updatedEmp.role}) · Dokumen/Kontak: ${docSummary || 'Diperbarui'}`,
+      'admin'
+    );
+    stateRef.current = next;
+    setState(next);
+    emitLiveDelta('employee-schedule', `Data lengkap ${updatedEmp.name} diperbarui`, {
+      employees: [updatedEmp],
+      auditLogs: next.auditLogs.slice(0, 1),
+    });
+    notify(
+      `Data lengkap ${updatedEmp.name} tersimpan & antre sinkron rapi ke folder Drive karyawan & Daftar_Karyawan.`,
+      'success'
+    );
   };
 
   const handleToggleEmployeeDateSchedule = (
@@ -4151,12 +4202,14 @@ export default function App() {
               loginLogs={state.loginLogs}
               adminRequests={state.adminRequests || []}
               isAdmin={isAdminAuthenticated}
+              adminToken={isAdminAuthenticated ? adminToken : null}
               readOnly={readOnly}
               activeUserName={state.activeLogin?.name || ''}
               activeUserPosition={state.activeLogin?.position || ''}
               subTab={absensiSubTab}
               onSubTabChange={setAbsensiSubTab}
               onSaveEmployee={handleSaveEmployeeSchedule}
+              onSaveEmployeeDossier={handleSaveEmployeeDossier}
               onToggleDateSchedule={handleToggleEmployeeDateSchedule}
               onSwapSchedules={handleSwapEmployeeSchedules}
               onApplyRandomSchedule={handleApplyRandomizedSchedule}

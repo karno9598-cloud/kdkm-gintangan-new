@@ -84,23 +84,33 @@ export function getGasCodeV7(): string {
     '  return created;',
     '}',
     '',
-    'function getSubfolder_(subName) {',
+    'function sanitizeFolderSeg_(name) {',
+    '  return String(name || "").replace(/[\\\\/:*?"<>|]/g, "_").replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 64);',
+    '}',
+    '',
+    'function getSubfolder_(subName, childName) {',
     '  var clean = String(subName || "arsip").replace(/\\/+$/, "").trim().toLowerCase();',
     '  var safe = ALLOWED_FOLDERS.indexOf(clean) !== -1 ? clean : "arsip";',
     '  var root = getFolderCached_("KDKMP_ROOT_ID", function () {',
     '    var it = DriveApp.getFoldersByName(ROOT_FOLDER_NAME);',
     '    return it.hasNext() ? it.next() : DriveApp.createFolder(ROOT_FOLDER_NAME);',
     '  });',
-    '  return getFolderCached_("KDKMP_SUB_" + safe, function () {',
+    '  var parent = getFolderCached_("KDKMP_SUB_" + safe, function () {',
     '    var it = root.getFoldersByName(safe);',
     '    return it.hasNext() ? it.next() : root.createFolder(safe);',
+    '  });',
+    '  var safeChild = sanitizeFolderSeg_(childName);',
+    '  if (!safeChild) return parent;',
+    '  return getFolderCached_("KDKMP_SUB_" + safe + "_" + safeChild, function () {',
+    '    var it = parent.getFoldersByName(safeChild);',
+    '    return it.hasNext() ? it.next() : parent.createFolder(safeChild);',
     '  });',
     '}',
     '',
     'function savePhotoPrivate_(media) {',
     '  if (!media || (!media.base64 && !media.textContent)) return { url: "", name: "" };',
     '  var folderName = String(media.folder || "arsip").toLowerCase();',
-    '  var folder = getSubfolder_(folderName);',
+    '  var folder = getSubfolder_(folderName, media.subfolder || "");',
     '  var name = String(media.fileName || ("file_" + Date.now() + ".dat")).replace(/[\\\\/:*?"<>|]/g, "_");',
     '  var exist = folder.getFilesByName(name);',
     '  var file;',
@@ -120,7 +130,12 @@ export function getGasCodeV7(): string {
     '    var mime = media.mimeType || "image/jpeg";',
     '    var blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, name);',
     '    if (exist.hasNext()) {',
-    '      file = exist.next();',
+    '      if (media.overwrite) {',
+    '        try { exist.next().setTrashed(true); } catch (_) {}',
+    '        file = folder.createFile(blob);',
+    '      } else {',
+    '        file = exist.next();',
+    '      }',
     '    } else {',
     '      file = folder.createFile(blob);',
     '    }',
@@ -165,7 +180,12 @@ export function getGasCodeV7(): string {
     '    if (curHdr.length === headers.length && curHdr.join("|") === headers.join("|")) {',
     '      activeHeaders = headers;',
     '    } else if (curHdr.length > 0 && curHdr[0]) {',
-    '      activeHeaders = curHdr;',
+    '      activeHeaders = curHdr.slice();',
+    '      var added = [];',
+    '      headers.forEach(function (h) { if (activeHeaders.indexOf(h) === -1) { activeHeaders.push(h); added.push(h); } });',
+    '      if (added.length) {',
+    '        sh.getRange(1, curHdr.length + 1, 1, added.length).setValues([added]);',
+    '      }',
     '    }',
     '  }',
     '  var keyIdx = activeHeaders.indexOf(keyCol);',
@@ -177,16 +197,40 @@ export function getGasCodeV7(): string {
     '    }',
     '  }',
     '  rows.forEach(function (obj) {',
-    '    var arr = activeHeaders.map(function (h) { return obj[h] !== undefined ? obj[h] : ""; });',
     '    var k = keyCol ? String(obj[keyCol] || "") : "";',
     '    if (k && rowMap[k]) {',
-    '      sh.getRange(rowMap[k], 1, 1, activeHeaders.length).setValues([arr]);',
+    '      var existingRow = sh.getRange(rowMap[k], 1, 1, activeHeaders.length).getValues()[0];',
+    '      var merged = activeHeaders.map(function (h, idx) { return obj[h] !== undefined ? obj[h] : existingRow[idx]; });',
+    '      sh.getRange(rowMap[k], 1, 1, activeHeaders.length).setValues([merged]);',
     '    } else {',
+    '      var arr = activeHeaders.map(function (h) { return obj[h] !== undefined ? obj[h] : ""; });',
     '      sh.appendRow(arr);',
     '      if (k) rowMap[k] = sh.getLastRow();',
     '    }',
     '  });',
     '  styleSheetNeat_(sh, activeHeaders);',
+    '}',
+    '',
+    'function updateEmployeeDocLink_(ss, empId, colName, url) {',
+    '  if (!empId || !colName || !url) return;',
+    '  var sh = ss.getSheetByName("Daftar_Karyawan");',
+    '  if (!sh || sh.getLastRow() < 2) return;',
+    '  var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (v) { return String(v || ""); });',
+    '  var keyIdx = hdr.indexOf("ID");',
+    '  var targetIdx = hdr.indexOf(colName);',
+    '  if (keyIdx < 0) return;',
+    '  if (targetIdx < 0) {',
+    '    targetIdx = hdr.length;',
+    '    sh.getRange(1, targetIdx + 1).setValue(colName);',
+    '    hdr.push(colName);',
+    '  }',
+    '  var ids = sh.getRange(2, keyIdx + 1, sh.getLastRow() - 1, 1).getValues();',
+    '  for (var i = 0; i < ids.length; i++) {',
+    '    if (String(ids[i][0]) === String(empId)) {',
+    '      sh.getRange(i + 2, targetIdx + 1).setValue(url);',
+    '      return;',
+    '    }',
+    '  }',
     '}',
     '',
     'function mapDetailSheet_(kat) {',
@@ -234,19 +278,63 @@ export function getGasCodeV7(): string {
     '      var kat = String(it.kategori || "umum").toLowerCase();',
     '      var det = it.detail || {};',
     '      var sheet = mapDetailSheet_(kat);',
-    '      if (sheet === "Daftar_Karyawan") {',
-    '        upsertRows_(ss, sheet, ["ID", "Nama_Karyawan", "Posisi_Jabatan", "Shift_Utama", "Pola_Hari_Masuk", "Status_Aktif", "Terakhir_Diperbarui", "Nama_File", "Link_Drive", "Detail_JSON"], [{',
+    '      if (kat === "karyawan_doc" && det.employeeId && mUrl) {',
+    '        var docCol = det.docKind === "KTP" ? "Link_Foto_KTP" : det.docKind === "KK" ? "Link_Foto_KK" : det.docKind === "FOTO_WAJAH" ? "Link_Foto_Wajah" : "";',
+    '        if (docCol) updateEmployeeDocLink_(ss, det.employeeId, docCol, mUrl);',
+    '        if (det.folderUrl) updateEmployeeDocLink_(ss, det.employeeId, "Folder_Drive", det.folderUrl);',
+    '      } else if (sheet === "Daftar_Karyawan") {',
+    '        var empHeaders = ["ID", "Nama_Karyawan", "Posisi_Jabatan", "Shift_Utama", "Pola_Hari_Masuk", "Status_Aktif", "NIK", "No_KK", "Nama_Kepala_Keluarga", "Tempat_Lahir", "Tanggal_Lahir", "Jenis_Kelamin", "Agama", "Status_Perkawinan", "Gol_Darah", "Pendidikan", "Jurusan", "Alamat_KTP", "RT_RW", "Kelurahan", "Kecamatan", "Kota_Kabupaten", "Kode_Pos", "No_HP_Pribadi", "Email", "Kontak_Darurat_Nama", "Hubungan_Darurat", "No_HP_Darurat", "Alamat_Domisili", "Koordinat_Rumah", "Link_Shareloc_Rumah", "Tanggal_Mulai_Kerja", "Bank", "No_Rekening", "NPWP", "BPJS_Kesehatan", "BPJS_Ketenagakerjaan", "Catatan_HR", "Link_Foto_KTP", "Link_Foto_KK", "Link_Foto_Wajah", "Folder_Drive", "Terakhir_Diperbarui", "Nama_File", "Link_Drive", "Detail_JSON"];',
+    '        var empRow = {',
     '          ID: id,',
     '          Nama_Karyawan: det.name || it.sumber || "-",',
     '          Posisi_Jabatan: det.role || "-",',
     '          Shift_Utama: det.defaultShift || "Shift Pagi",',
     '          Pola_Hari_Masuk: det.polaSummary || "-",',
     '          Status_Aktif: det.active === false ? "Non-Aktif" : "Aktif",',
+    '          NIK: det.nik ? ("\\x27" + String(det.nik)) : "-",',
+    '          No_KK: det.noKk ? ("\\x27" + String(det.noKk)) : "-",',
+    '          Nama_Kepala_Keluarga: det.namaKepalaKeluarga || "-",',
+    '          Tempat_Lahir: det.tempatLahir || "-",',
+    '          Tanggal_Lahir: det.tanggalLahir || "-",',
+    '          Jenis_Kelamin: det.jenisKelamin || "-",',
+    '          Agama: det.agama || "-",',
+    '          Status_Perkawinan: det.statusPerkawinan || "-",',
+    '          Gol_Darah: det.golonganDarah || "-",',
+    '          Pendidikan: det.pendidikan || "-",',
+    '          Jurusan: det.jurusan || "-",',
+    '          Alamat_KTP: det.alamatKtp || "-",',
+    '          RT_RW: det.rtRw || "-",',
+    '          Kelurahan: det.kelurahan || "-",',
+    '          Kecamatan: det.kecamatan || "-",',
+    '          Kota_Kabupaten: det.kotaKabupaten || "-",',
+    '          Kode_Pos: det.kodePos ? ("\\x27" + String(det.kodePos)) : "-",',
+    '          No_HP_Pribadi: det.phone ? ("\\x27" + String(det.phone)) : "-",',
+    '          Email: det.email || "-",',
+    '          Kontak_Darurat_Nama: det.emergencyName || "-",',
+    '          Hubungan_Darurat: det.emergencyRelation || "-",',
+    '          No_HP_Darurat: det.emergencyPhone ? ("\\x27" + String(det.emergencyPhone)) : "-",',
+    '          Alamat_Domisili: det.homeAddress || "-",',
+    '          Koordinat_Rumah: (det.homeLat !== undefined && det.homeLat !== null && det.homeLng !== undefined && det.homeLng !== null) ? (det.homeLat + ", " + det.homeLng) : "-",',
+    '          Link_Shareloc_Rumah: det.homeSharelocUrl || "-",',
+    '          Tanggal_Mulai_Kerja: det.tanggalMulaiKerja || "-",',
+    '          Bank: det.bankName || "-",',
+    '          No_Rekening: det.noRekening ? ("\\x27" + String(det.noRekening)) : "-",',
+    '          NPWP: det.npwp ? ("\\x27" + String(det.npwp)) : "-",',
+    '          BPJS_Kesehatan: det.bpjsKesehatan ? ("\\x27" + String(det.bpjsKesehatan)) : (det.bpjs ? ("\\x27" + String(det.bpjs)) : "-"),',
+    '          BPJS_Ketenagakerjaan: det.bpjsKetenagakerjaan ? ("\\x27" + String(det.bpjsKetenagakerjaan)) : "-",',
+    '          Catatan_HR: det.catatanHr || "-",',
     '          Terakhir_Diperbarui: tgl,',
     '          Nama_File: mName,',
     '          Link_Drive: mUrl || "-",',
     '          Detail_JSON: JSON.stringify(det)',
-    '        }], "ID");',
+    '        };',
+    '        if (det.ktpDriveUrl) empRow.Link_Foto_KTP = det.ktpDriveUrl;',
+    '        if (det.kkDriveUrl) empRow.Link_Foto_KK = det.kkDriveUrl;',
+    '        if (det.faceDriveUrl) empRow.Link_Foto_Wajah = det.faceDriveUrl;',
+    '        upsertRows_(ss, sheet, empHeaders, [empRow], "ID");',
+    '        if (det.folderSub) {',
+    '          try { var empF = getSubfolder_("karyawan", det.folderSub); updateEmployeeDocLink_(ss, id, "Folder_Drive", empF.getUrl()); } catch (_) {}',
+    '        }',
     '      } else if (sheet === "Jadwal_Karyawan") {',
     '        upsertRows_(ss, sheet, ["ID", "Tanggal_Update", "Nama_Karyawan", "Posisi", "Shift_Utama", "Pola_Mingguan", "Status_Hari_Ini", "Override_Khusus", "Nama_File", "Link_Drive", "Detail_JSON"], [{',
     '          ID: id,',
@@ -370,6 +458,7 @@ interface OutboundItem {
   detail: Record<string, unknown>;
   media?: {
     folder: string;
+    subfolder?: string;
     fileName: string;
     mimeType: string;
     base64?: string;
@@ -386,7 +475,49 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
   const pendingEmployees = state.employees.filter((x) => x.syncStatus === 'pending');
   if (pendingEmployees.length > 0) {
     const rosterCsv = [
-      ['ID', 'Nama_Karyawan', 'Posisi_Jabatan', 'Shift_Utama', 'Pola_Hari_Masuk', 'Status_Aktif'].join(','),
+      [
+        'ID',
+        'Nama_Karyawan',
+        'Posisi_Jabatan',
+        'Shift_Utama',
+        'Pola_Hari_Masuk',
+        'Status_Aktif',
+        'NIK',
+        'No_KK',
+        'Nama_Kepala_Keluarga',
+        'Tempat_Lahir',
+        'Tanggal_Lahir',
+        'Jenis_Kelamin',
+        'Agama',
+        'Status_Perkawinan',
+        'Gol_Darah',
+        'Pendidikan',
+        'Jurusan',
+        'Alamat_KTP',
+        'RT_RW',
+        'Kelurahan',
+        'Kecamatan',
+        'Kota_Kabupaten',
+        'Kode_Pos',
+        'No_HP_Pribadi',
+        'Email',
+        'Kontak_Darurat_Nama',
+        'Hubungan_Darurat',
+        'No_HP_Darurat',
+        'Alamat_Domisili',
+        'Koordinat_Rumah',
+        'Link_Shareloc_Rumah',
+        'Tanggal_Mulai_Kerja',
+        'Bank',
+        'No_Rekening',
+        'NPWP',
+        'BPJS_Kesehatan',
+        'BPJS_Ketenagakerjaan',
+        'Catatan_HR',
+        'Link_Foto_KTP',
+        'Link_Foto_KK',
+        'Link_Foto_Wajah',
+      ].join(','),
       ...state.employees.map((e) =>
         [
           csvEsc(e.id),
@@ -395,6 +526,43 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           csvEsc(e.defaultShift || 'Shift Pagi'),
           csvEsc(formatWorkDaysSummary(e.workDays)),
           csvEsc(e.active === false ? 'Non-Aktif' : 'Aktif'),
+          csvEsc(e.nik ? `'${e.nik}` : ''),
+          csvEsc(e.noKk ? `'${e.noKk}` : ''),
+          csvEsc(e.namaKepalaKeluarga || ''),
+          csvEsc(e.tempatLahir || ''),
+          csvEsc(e.tanggalLahir || ''),
+          csvEsc(e.jenisKelamin || ''),
+          csvEsc(e.agama || ''),
+          csvEsc(e.statusPerkawinan || ''),
+          csvEsc(e.golonganDarah || ''),
+          csvEsc(e.pendidikan || ''),
+          csvEsc(e.jurusan || ''),
+          csvEsc(e.alamatKtp || ''),
+          csvEsc(e.rtRw || ''),
+          csvEsc(e.kelurahan || ''),
+          csvEsc(e.kecamatan || ''),
+          csvEsc(e.kotaKabupaten || ''),
+          csvEsc(e.kodePos ? `'${e.kodePos}` : ''),
+          csvEsc(e.phone ? `'${e.phone}` : ''),
+          csvEsc(e.email || ''),
+          csvEsc(e.emergencyName || ''),
+          csvEsc(e.emergencyRelation || ''),
+          csvEsc(e.emergencyPhone ? `'${e.emergencyPhone}` : ''),
+          csvEsc(e.homeAddress || ''),
+          csvEsc(
+            e.homeLat != null && e.homeLng != null ? `${e.homeLat}, ${e.homeLng}` : ''
+          ),
+          csvEsc(e.homeSharelocUrl || ''),
+          csvEsc(e.tanggalMulaiKerja || ''),
+          csvEsc(e.bankName || ''),
+          csvEsc(e.noRekening ? `'${e.noRekening}` : ''),
+          csvEsc(e.npwp ? `'${e.npwp}` : ''),
+          csvEsc(e.bpjsKesehatan ? `'${e.bpjsKesehatan}` : e.bpjs ? `'${e.bpjs}` : ''),
+          csvEsc(e.bpjsKetenagakerjaan ? `'${e.bpjsKetenagakerjaan}` : ''),
+          csvEsc(e.catatanHr || ''),
+          csvEsc(e.ktpDriveUrl || ''),
+          csvEsc(e.kkDriveUrl || ''),
+          csvEsc(e.faceDriveUrl || ''),
         ].join(',')
       ),
     ].join('\n');
@@ -427,6 +595,14 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           .map(([dt, ov]) => `${dt}: ${ov.status}${ov.note ? ` (${ov.note})` : ''}`)
           .join(' | ') || '-';
       const updated = emp.updatedAt || new Date().toISOString();
+      const safeName = cleanFileName(emp.name);
+      const folderSub = `${cleanFileName(emp.id)}_${safeName}`.slice(0, 60);
+
+      // Strip base64 images from Detail_JSON to stay well under Sheets cell limit
+      const empMeta: Record<string, unknown> = { ...emp, polaSummary, folderSub };
+      delete empMeta.photo;
+      delete empMeta.ktpPhoto;
+      delete empMeta.kkPhoto;
 
       items.push({
         id: emp.id,
@@ -435,7 +611,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         kategori: 'karyawan',
         ringkasan: `${emp.name} (${emp.role}) · ${emp.active === false ? 'Non-Aktif' : 'Aktif'} · ${polaSummary}`,
         namaFile: idx === 0 ? 'Daftar_Karyawan_KDKMP_Gintangan.csv' : '-',
-        detail: { ...emp, polaSummary },
+        detail: empMeta,
         media:
           idx === 0
             ? {
@@ -448,6 +624,43 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
             : null,
       });
 
+      // Neat per-employee private Drive subfolder files: KTP, KK, Foto Wajah
+      const docUploads: Array<{
+        docKind: 'KTP' | 'KK' | 'FOTO_WAJAH';
+        dataUrl?: string;
+        fileName: string;
+        label: string;
+      }> = [
+        { docKind: 'KTP', dataUrl: emp.ktpPhoto, fileName: `KTP_${safeName}_${cleanFileName(emp.id)}.jpg`, label: 'Foto e-KTP' },
+        { docKind: 'KK', dataUrl: emp.kkPhoto, fileName: `KK_${safeName}_${cleanFileName(emp.id)}.jpg`, label: 'Foto KK' },
+        { docKind: 'FOTO_WAJAH', dataUrl: emp.photo, fileName: `Foto_Wajah_${safeName}_${cleanFileName(emp.id)}.jpg`, label: 'Foto Wajah' },
+      ];
+      docUploads.forEach((doc) => {
+        if (!doc.dataUrl || !doc.dataUrl.startsWith('data:image/')) return;
+        items.push({
+          id: `${emp.id}_${doc.docKind}`,
+          tanggal: updated,
+          sumber: emp.name,
+          kategori: 'karyawan_doc',
+          ringkasan: `${doc.label} · ${emp.name} (karyawan/${folderSub}/)`,
+          namaFile: doc.fileName,
+          detail: {
+            employeeId: emp.id,
+            employeeName: emp.name,
+            docKind: doc.docKind,
+            folderSub,
+          },
+          media: {
+            folder: 'karyawan',
+            subfolder: folderSub,
+            fileName: doc.fileName,
+            mimeType: 'image/jpeg',
+            base64: doc.dataUrl,
+            overwrite: true,
+          },
+        });
+      });
+
       items.push({
         id: emp.id,
         tanggal: updated,
@@ -456,8 +669,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         ringkasan: `${emp.name} (${emp.role}) · ${emp.defaultShift || 'Shift Pagi'} · ${polaSummary}`,
         namaFile: idx === 0 ? 'Rekap_Jadwal_Karyawan_KDKMP.csv' : '-',
         detail: {
-          ...emp,
-          polaSummary,
+          ...empMeta,
           todayStatusLabel: `${daily.schedule.status} (${daily.presenceLabel})`,
           overridesSummary,
         },
@@ -1086,10 +1298,33 @@ export async function pullCloudViaProxy(
     ...(Array.isArray(d.Jadwal_Karyawan) ? d.Jadwal_Karyawan : []),
   ];
   if (empRows.length > 0) {
+    const cleanCell = (v: unknown): string => {
+      const s = String(v ?? '').replace(/^'/, '').trim();
+      return s === '-' ? '' : s;
+    };
+    const localMap = new Map(currentState.employees.map((e) => [e.id, e]));
     const serverEmp: Employee[] = empRows.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
+      const id = String(det.id || r.ID || '');
+      const local = localMap.get(id);
+      const coordParts = cleanCell(r.Koordinat_Rumah).split(',').map((s) => Number(s.trim()));
+      const parsedLat =
+        det.homeLat !== undefined && det.homeLat !== null
+          ? Number(det.homeLat)
+          : coordParts.length === 2 && Number.isFinite(coordParts[0])
+            ? coordParts[0]
+            : local?.homeLat ?? null;
+      const parsedLng =
+        det.homeLng !== undefined && det.homeLng !== null
+          ? Number(det.homeLng)
+          : coordParts.length === 2 && Number.isFinite(coordParts[1])
+            ? coordParts[1]
+            : local?.homeLng ?? null;
+      const jkRaw = cleanCell(det.jenisKelamin || r.Jenis_Kelamin);
+      const jenisKelamin: Employee['jenisKelamin'] =
+        jkRaw === 'Laki-laki' || jkRaw === 'Perempuan' ? jkRaw : '';
       return {
-        id: String(det.id || r.ID || ''),
+        id,
         name: String(det.name || r.Nama_Karyawan || r.Sumber || '-'),
         role: String(det.role || r.Posisi_Jabatan || r.Posisi || 'Kasir'),
         workDays: Array.isArray(det.workDays)
@@ -1104,6 +1339,52 @@ export async function pullCloudViaProxy(
           det.dateOverrides && typeof det.dateOverrides === 'object'
             ? (det.dateOverrides as Employee['dateOverrides'])
             : {},
+        photo: local?.photo,
+        photoUpdatedAt: local?.photoUpdatedAt,
+        ktpPhoto: local?.ktpPhoto,
+        kkPhoto: local?.kkPhoto,
+        ktpDriveUrl: cleanCell(r.Link_Foto_KTP || det.ktpDriveUrl) || local?.ktpDriveUrl,
+        kkDriveUrl: cleanCell(r.Link_Foto_KK || det.kkDriveUrl) || local?.kkDriveUrl,
+        faceDriveUrl: cleanCell(r.Link_Foto_Wajah || det.faceDriveUrl) || local?.faceDriveUrl,
+        ocrUpdatedAt: cleanCell(det.ocrUpdatedAt) || local?.ocrUpdatedAt,
+        nik: cleanCell(det.nik || r.NIK) || local?.nik,
+        noKk: cleanCell(det.noKk || r.No_KK) || local?.noKk,
+        namaKepalaKeluarga: cleanCell(det.namaKepalaKeluarga || r.Nama_Kepala_Keluarga) || local?.namaKepalaKeluarga,
+        tempatLahir: cleanCell(det.tempatLahir || r.Tempat_Lahir) || local?.tempatLahir,
+        tanggalLahir: cleanCell(det.tanggalLahir || r.Tanggal_Lahir) || local?.tanggalLahir,
+        jenisKelamin: jenisKelamin || local?.jenisKelamin,
+        agama: cleanCell(det.agama || r.Agama) || local?.agama,
+        statusPerkawinan: cleanCell(det.statusPerkawinan || r.Status_Perkawinan) || local?.statusPerkawinan,
+        golonganDarah: cleanCell(det.golonganDarah || r.Gol_Darah) || local?.golonganDarah,
+        pendidikan: cleanCell(det.pendidikan || r.Pendidikan) || local?.pendidikan,
+        jurusan: cleanCell(det.jurusan || r.Jurusan) || local?.jurusan,
+        alamatKtp: cleanCell(det.alamatKtp || r.Alamat_KTP) || local?.alamatKtp,
+        rtRw: cleanCell(det.rtRw || r.RT_RW) || local?.rtRw,
+        kelurahan: cleanCell(det.kelurahan || r.Kelurahan) || local?.kelurahan,
+        kecamatan: cleanCell(det.kecamatan || r.Kecamatan) || local?.kecamatan,
+        kotaKabupaten: cleanCell(det.kotaKabupaten || r.Kota_Kabupaten) || local?.kotaKabupaten,
+        kodePos: cleanCell(det.kodePos || r.Kode_Pos) || local?.kodePos,
+        phone: cleanCell(det.phone || r.No_HP_Pribadi) || local?.phone,
+        email: cleanCell(det.email || r.Email) || local?.email,
+        emergencyName: cleanCell(det.emergencyName || r.Kontak_Darurat_Nama) || local?.emergencyName,
+        emergencyRelation: cleanCell(det.emergencyRelation || r.Hubungan_Darurat) || local?.emergencyRelation,
+        emergencyPhone: cleanCell(det.emergencyPhone || r.No_HP_Darurat) || local?.emergencyPhone,
+        homeAddress: cleanCell(det.homeAddress || r.Alamat_Domisili) || local?.homeAddress,
+        homeLat: parsedLat,
+        homeLng: parsedLng,
+        homeSharelocUrl: cleanCell(det.homeSharelocUrl || r.Link_Shareloc_Rumah) || local?.homeSharelocUrl,
+        tanggalMulaiKerja: cleanCell(det.tanggalMulaiKerja || r.Tanggal_Mulai_Kerja) || local?.tanggalMulaiKerja,
+        bankName: cleanCell(det.bankName || r.Bank) || local?.bankName,
+        noRekening: cleanCell(det.noRekening || r.No_Rekening) || local?.noRekening,
+        npwp: cleanCell(det.npwp || r.NPWP) || local?.npwp,
+        bpjsKesehatan:
+          cleanCell(det.bpjsKesehatan || r.BPJS_Kesehatan || det.bpjs || r.BPJS) ||
+          local?.bpjsKesehatan,
+        bpjsKetenagakerjaan:
+          cleanCell(det.bpjsKetenagakerjaan || r.BPJS_Ketenagakerjaan) ||
+          local?.bpjsKetenagakerjaan,
+        bpjs: cleanCell(det.bpjs || r.BPJS) || local?.bpjs,
+        catatanHr: cleanCell(det.catatanHr || r.Catatan_HR) || local?.catatanHr,
         active: det.active !== undefined ? det.active !== false : r.Status_Aktif !== 'Non-Aktif',
         updatedAt: det.updatedAt
           ? String(det.updatedAt)
