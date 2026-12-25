@@ -1,0 +1,500 @@
+export type Role = 'kasir' | 'pengawas' | 'admin';
+
+export type TabId =
+  | 'dashboard'
+  | 'open-shift'
+  | 'close-shift'
+  | 'pos'
+  | 'simpan-pinjam'
+  | 'subsidi'
+  | 'absensi'
+  | 'gudang'
+  | 'sarpras'
+  | 'kendaraan'
+  | 'keuangan'
+  | 'laporan';
+
+export type SyncStatus = 'pending' | 'synced';
+
+export interface CashBooks {
+  retail: number;
+  simpin: number;
+  subsidi: number;
+}
+
+export interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  category: 'Subsidi' | 'Reguler';
+  buyPrice: number;
+  sellPrice: number;
+  stock: number;
+  inTransit: number;
+  minStock: number;
+  unit: string;
+  batch: string;
+  expDate: string;
+  syncStatus?: SyncStatus;
+}
+
+export interface MemberSavings {
+  pokok: number;
+  wajib: number;
+  sukarela: number;
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  nik: string;
+  kk: string;
+  phone: string;
+  address: string;
+  savings: MemberSavings;
+  syncStatus?: SyncStatus;
+}
+
+export interface Loan {
+  id: string;
+  memberId: string;
+  amount: number;
+  paidAmount: number;
+  tenor: number;
+  status: 'Aktif' | 'Lunas';
+  purpose: string;
+  createdAt?: string;
+  syncStatus?: SyncStatus;
+}
+
+export interface CartItem {
+  id: string;
+  name: string;
+  qty: number;
+  price: number;
+}
+
+export interface Transaction {
+  id: string;
+  date: string;
+  items: CartItem[];
+  total: number;
+  paid: number;
+  change: number;
+  method: 'Tunai' | 'QRIS' | 'Transfer';
+  cashier: string;
+  transferNominal?: number;
+  transferPhoto?: string;
+  transferDriveUrl?: string;
+  syncStatus: SyncStatus;
+}
+
+export interface SubsidyRecord {
+  id: string;
+  date: string;
+  monthKey: string;
+  nik: string;
+  kk: string;
+  name: string;
+  address: string;
+  itemId: string;
+  itemName: string;
+  qty: number;
+  total: number;
+  ktpPhoto: string;
+  kkPhoto: string;
+  ktpDriveUrl?: string;
+  kkDriveUrl?: string;
+  verifiedBy: string;
+  syncStatus: SyncStatus;
+}
+
+export type ScheduleDayStatus = 'Masuk' | 'Off';
+
+export interface EmployeeScheduleOverride {
+  status: ScheduleDayStatus;
+  shift?: string;
+  note?: string;
+  updatedAt?: string;
+}
+
+export interface Employee {
+  id: string;
+  name: string;
+  role: string;
+  /** 0 = Minggu, 1 = Senin, ..., 6 = Sabtu */
+  workDays?: number[];
+  defaultShift?: string;
+  dateOverrides?: Record<string, EmployeeScheduleOverride>;
+  photo?: string;
+  photoUpdatedAt?: string;
+  active?: boolean;
+  updatedAt?: string;
+  syncStatus?: SyncStatus;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  status: 'Masuk' | 'Pulang' | 'Izin / Sakit' | 'Hadir';
+  timestampISO: string;
+  timestampText: string;
+  location: string;
+  lat: number | null;
+  lng: number | null;
+  alamat?: string;
+  note?: string;
+  isRevised?: boolean;
+  photo: string;
+  driveUrl?: string;
+  syncStatus: SyncStatus;
+}
+
+export type ScheduleSwapScope = 'harian' | 'pola';
+export type AdminRequestType = 'karyawan' | 'jadwal' | 'absensi';
+export type AdminRequestActionKind =
+  | 'tambah_karyawan'
+  | 'ubah_karyawan'
+  | 'ubah_jadwal'
+  | 'tukar_jadwal'
+  | 'koreksi_absensi'
+  | 'permintaan_data';
+export type AdminRequestStatus = 'Menunggu Admin' | 'Disetujui' | 'Ditolak';
+
+export interface AdminRequest {
+  id: string;
+  createdAt: string;
+  requesterName: string;
+  requesterPosition: string;
+  requestType: AdminRequestType;
+  actionKind: AdminRequestActionKind;
+  targetEmployeeId?: string;
+  targetEmployeeName: string;
+  targetRole?: string;
+  targetDate?: string;
+  swapScope?: ScheduleSwapScope;
+  partnerEmployeeId?: string;
+  partnerEmployeeName?: string;
+  partnerDate?: string;
+  requestedScheduleStatus?: ScheduleDayStatus;
+  requestedShift?: string;
+  requestedWorkDays?: number[];
+  requestedAttendanceStatus?: AttendanceRecord['status'];
+  reason: string;
+  status: AdminRequestStatus;
+  adminNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  syncStatus: SyncStatus;
+}
+
+export interface StockLog {
+  id: string;
+  date: string;
+  productId: string;
+  productName: string;
+  type: 'Masuk' | 'Keluar' | 'Rusak' | 'Opname';
+  qty: number;
+  note: string;
+  batch: string;
+  syncStatus: SyncStatus;
+}
+
+export interface SarprasItem {
+  id: string;
+  kode: string;
+  nama: string;
+  kategori: string;
+  jumlah: number;
+  lokasi: string;
+  kondisi: 'Baik' | 'Perlu Perbaikan' | 'Rusak';
+  tglCekTerakhir: string;
+  catatan: string;
+  foto: string;
+  lat?: number | null;
+  lng?: number | null;
+  alamat?: string;
+  lastPhotoTimestamp?: string;
+  driveUrl?: string;
+  syncStatus: SyncStatus;
+}
+
+export interface VehicleItem {
+  id: string;
+  kode: string;
+  nama: string;
+  nopol: string;
+  jenis: 'Mobil Box / Pick Up' | 'Motor Operasional' | 'Truk / Angkutan' | 'Lainnya';
+  driverUtama: string;
+  odometerKm: number;
+  kapasitasTangkiLiter?: number;
+  status: 'Siap Operasional' | 'Dalam Perjalanan' | 'Servis / Perawatan' | 'Rusak';
+  servisBerikutnyaKm?: number;
+  servisBerikutnyaTgl?: string;
+  masaStnk?: string;
+  catatan: string;
+  foto: string;
+  driveUrl?: string;
+  syncStatus: SyncStatus;
+}
+
+export interface VehicleLog {
+  id: string;
+  vehicleId: string;
+  vehicleName: string;
+  nopol: string;
+  date: string;
+  type: 'BBM' | 'Perawatan' | 'Operasional';
+  driverName: string;
+  odometerKm: number;
+  prevOdometerKm?: number;
+  fuelType?: 'Pertalite' | 'Pertamax' | 'Solar / Bio Solar' | 'Dexlite' | 'Pertamina Dex' | 'Lainnya';
+  liters?: number;
+  cost: number;
+  efficiencyKmPerLiter?: number;
+  serviceCategory?: string;
+  workshop?: string;
+  nextServiceKm?: number;
+  nextServiceDate?: string;
+  rute?: string;
+  note: string;
+  photo: string;
+  lat?: number | null;
+  lng?: number | null;
+  alamat?: string;
+  driveUrl?: string;
+  syncStatus: SyncStatus;
+}
+
+export type GoodsReceiptDocType = 'STB' | 'Faktur' | 'STB & Faktur';
+
+export type GoodsReceiptQuality =
+  | 'Baik'
+  | 'Kurang Baik'
+  | 'Rusak / Ditolak'
+  | 'Mendekati Kadaluarsa';
+
+export interface GoodsReceiptItem {
+  id: string;
+  productId?: string;
+  productName: string;
+  qty: number;
+  unit: string;
+  quality: GoodsReceiptQuality;
+  batch?: string;
+  expDate?: string;
+  note?: string;
+}
+
+export interface GoodsReceiptPhoto {
+  id: string;
+  photo: string;
+  label: 'STB' | 'Faktur' | 'Lampiran' | 'Serah Terima';
+  caption?: string;
+  capturedAt: string;
+  lat?: number | null;
+  lng?: number | null;
+  alamat?: string;
+}
+
+export type GoodsReceiptScanMode = 'scan-color' | 'scan-bw' | 'original';
+
+export interface GoodsReceipt {
+  id: string;
+  docType: GoodsReceiptDocType;
+  docNumber: string;
+  receivedAtISO: string;
+  receivedAtText: string;
+  supplier: string;
+  receiverName: string;
+  receiverRole: string;
+  location: string;
+  lat: number | null;
+  lng: number | null;
+  items: GoodsReceiptItem[];
+  overallQuality: GoodsReceiptQuality;
+  handoverPhotos: GoodsReceiptPhoto[];
+  documentPhotos: GoodsReceiptPhoto[];
+  notes: string;
+  scanMode?: GoodsReceiptScanMode;
+  stockUpdated: boolean;
+  pdfFileName: string;
+  syncStatus: SyncStatus;
+}
+
+export interface ActiveShift {
+  id: string;
+  openedAt: string;
+  openedBy: string;
+  modalAwal: number;
+  catatan: string;
+  catatanPenting?: string;
+  selfiePhoto?: string;
+  selfieDriveUrl?: string;
+  lat?: number | null;
+  lng?: number | null;
+  alamat?: string;
+  photoTimestamp?: string;
+  role: Role;
+  syncStatus: SyncStatus;
+}
+
+export interface ShiftSettings {
+  googleFormUrl: string;
+  tokenListrikFormUrl?: string;
+  transferApnFormUrl?: string;
+  gudangSoFormUrl?: string;
+  gudangPoFormUrl?: string;
+}
+
+export interface LoginLog {
+  id: string;
+  name: string;
+  position: string;
+  shift: string;
+  timestampISO: string;
+  timestampText: string;
+  dateText: string;
+  timeText: string;
+  location: string;
+  alamat: string;
+  lat: number | null;
+  lng: number | null;
+  photo: string;
+  driveUrl?: string;
+  syncStatus: SyncStatus;
+}
+
+export interface ShiftRecord {
+  id: string;
+  date: string;
+  periodStart: string;
+  periodEnd: string;
+  role: Role;
+  cashier: string;
+  openShiftId?: string;
+  modalAwal?: number;
+  txCount: number;
+  tunai: number;
+  nonTunai: number;
+  fisik: number;
+  diff: number;
+  alasan: string;
+  catatanPenting?: string;
+  closeSelfiePhoto?: string;
+  closeSelfieDriveUrl?: string;
+  nilaiStrukCloseShift?: number;
+  totalKasStruk?: number;
+  totalQrisStruk?: number;
+  totalOmsetStruk?: number;
+  strukPhoto?: string;
+  strukDriveUrl?: string;
+  sisaTokenListrik?: string;
+  tokenListrikPhoto?: string;
+  tokenDriveUrl?: string;
+  cctvPhoto?: string;
+  cctvDriveUrl?: string;
+  nominalTransfer?: number;
+  buktiTransferPhoto?: string;
+  transferDriveUrl?: string;
+  googleFormUrl?: string;
+  activityCount?: number;
+  syncStatus: SyncStatus;
+}
+
+export interface CashLog {
+  id: string;
+  date: string;
+  book: 'retail' | 'simpin' | 'subsidi';
+  type: 'Masuk' | 'Keluar';
+  amount: number;
+  refId: string;
+  note: string;
+  syncStatus?: SyncStatus;
+}
+
+export interface AuditLog {
+  id: string;
+  date: string;
+  role: string;
+  action: string;
+  refId: string;
+  detail: string;
+  shiftId?: string;
+  shiftLabel?: string;
+  userName?: string;
+  userPosition?: string;
+  loginId?: string;
+  syncStatus: SyncStatus;
+}
+
+export interface ReportKPI {
+  posCount: number;
+  posTotal: number;
+  simpinCount: number;
+  simpinTotal: number;
+  subsidyCount: number;
+  subsidyUnits: number;
+  attendanceCount: number;
+  sarprasCount: number;
+  auditCount: number;
+}
+
+export interface ReportDetailRow {
+  id: string;
+  tanggal: string;
+  modul: string;
+  ringkasan: string;
+  nominal: string;
+  status: string;
+}
+
+export interface ReportArchive {
+  id: string;
+  periode: 'mingguan' | 'bulanan' | 'tahunan';
+  label: string;
+  rentangTanggal: string;
+  kpi: ReportKPI;
+  details: ReportDetailRow[];
+  waktuDibuat: string;
+  dibuatOleh: string;
+  syncStatus: SyncStatus;
+}
+
+export interface AppState {
+  cashBooks: CashBooks;
+  products: Product[];
+  members: Member[];
+  loans: Loan[];
+  transactions: Transaction[];
+  subsidyRecords: SubsidyRecord[];
+  employees: Employee[];
+  attendance: AttendanceRecord[];
+  stockLogs: StockLog[];
+  goodsReceipts: GoodsReceipt[];
+  sarpras: SarprasItem[];
+  vehicles: VehicleItem[];
+  vehicleLogs: VehicleLog[];
+  activeShift: ActiveShift | null;
+  shiftSettings: ShiftSettings;
+  shifts: ShiftRecord[];
+  activeLogin: LoginLog | null;
+  loginLogs: LoginLog[];
+  cashLogs: CashLog[];
+  auditLogs: AuditLog[];
+  reportArchives: ReportArchive[];
+  adminRequests: AdminRequest[];
+}
+
+export interface GasConfig {
+  url: string;
+  autoSync: boolean;
+  lastSync: string;
+}
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  type: 'success' | 'error' | 'warning' | 'info';
+}

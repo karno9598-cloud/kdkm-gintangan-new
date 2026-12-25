@@ -1,0 +1,6 @@
+{
+  "name": "KDKMP Desa Gintangan",
+  "description": "Sistem Terpadu Koperasi Desa Merah Putih Desa Gintangan, Banyuwangi — POS, Simpan Pinjam, Subsidi dengan OCR KTP/KK, Absensi GPS Map Camera, Gudang FEFO, Sarpras, Tutup Shift, dan Sinkronisasi Cloud aman.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

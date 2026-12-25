@@ -1,0 +1,96 @@
+import type { SubsidyRecord, Transaction } from '../types';
+import { getWibParts, safeNum } from './format';
+
+export interface DailyTransactionSummary {
+  dateStr: string;
+  posCount: number;
+  posTunai: number;
+  posQris: number;
+  posTransfer: number;
+  posNonTunai: number;
+  posTotal: number;
+  subsidiCount: number;
+  subsidiTotal: number;
+  allTransactionsCount: number;
+  allTransactionsTotal: number;
+}
+
+export function getDailyTransactionSummary(
+  transactions: Transaction[],
+  subsidyRecords: SubsidyRecord[],
+  targetDateStr = getWibParts(new Date()).dateStr
+): DailyTransactionSummary {
+  let posCount = 0;
+  let posTunai = 0;
+  let posQris = 0;
+  let posTransfer = 0;
+
+  for (const t of transactions) {
+    const dt = new Date(t.date);
+    if (Number.isNaN(dt.getTime())) continue;
+    if (getWibParts(dt).dateStr !== targetDateStr) continue;
+    const total = Math.max(0, safeNum(t.total, 0));
+    posCount += 1;
+    if (t.method === 'Tunai') posTunai += total;
+    else if (t.method === 'QRIS') posQris += total;
+    else posTransfer += total;
+  }
+
+  let subsidiCount = 0;
+  let subsidiTotal = 0;
+  for (const r of subsidyRecords) {
+    const dt = new Date(r.date);
+    if (Number.isNaN(dt.getTime())) continue;
+    if (getWibParts(dt).dateStr !== targetDateStr) continue;
+    subsidiCount += 1;
+    subsidiTotal += Math.max(0, safeNum(r.total, 0));
+  }
+
+  const posNonTunai = posQris + posTransfer;
+  const posTotal = posTunai + posNonTunai;
+
+  return {
+    dateStr: targetDateStr,
+    posCount,
+    posTunai,
+    posQris,
+    posTransfer,
+    posNonTunai,
+    posTotal,
+    subsidiCount,
+    subsidiTotal,
+    allTransactionsCount: posCount + subsidiCount,
+    allTransactionsTotal: posTotal + subsidiTotal,
+  };
+}
+
+export interface TransferOcrResponse {
+  ok: boolean;
+  error?: string;
+  data?: {
+    nominalTransfer: number;
+    bankAtauAplikasi: string;
+    waktuTransfer: string;
+    ringkasan: string;
+  };
+}
+
+function detectMime(dataUrl: string): 'image/jpeg' | 'image/png' | 'image/webp' {
+  if (dataUrl.startsWith('data:image/png')) return 'image/png';
+  if (dataUrl.startsWith('data:image/webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+export async function runTransferOcr(photoDataUrl: string): Promise<TransferOcrResponse> {
+  const res = await fetch('/api/ocr-shift', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      imageBase64: photoDataUrl,
+      mimeType: detectMime(photoDataUrl),
+      docType: 'TRANSFER',
+    }),
+  });
+  const json = (await res.json()) as TransferOcrResponse;
+  return json;
+}
