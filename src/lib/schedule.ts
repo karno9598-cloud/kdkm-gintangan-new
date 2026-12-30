@@ -575,9 +575,9 @@ export interface SyncedEmployeeDayStatus {
   lastLocation: string;
 }
 
-function matchesEmployeeName(employeeName: string, targetName: string): boolean {
-  const a = employeeName.trim().toLowerCase();
-  const b = targetName.trim().toLowerCase();
+function matchesEmployeeName(employeeName: string | undefined | null, targetName: string | undefined | null): boolean {
+  const a = String(employeeName || '').trim().toLowerCase();
+  const b = String(targetName || '').trim().toLowerCase();
   if (!a || !b) return false;
   return a === b;
 }

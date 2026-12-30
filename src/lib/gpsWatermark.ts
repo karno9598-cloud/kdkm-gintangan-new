@@ -58,16 +58,15 @@ export async function reverseGeocodeCoords(lat: number, lng: number): Promise<{
   wilayah: string;
   negara: string;
 }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
       { headers: { Accept: 'application/json' }, signal: ctrl.signal }
     );
-    clearTimeout(timer);
     if (!res.ok) throw new Error('Gagal');
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => ({}))) as {
       display_name?: string;
       address?: Record<string, string>;
     };
@@ -85,6 +84,8 @@ export async function reverseGeocodeCoords(lat: number, lng: number): Promise<{
       wilayah: 'Gintangan, Blimbingsari, Banyuwangi',
       negara: 'Indonesia',
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

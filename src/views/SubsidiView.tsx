@@ -304,7 +304,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
         }),
         signal: ctrl.signal,
       });
-      const json = (await res.json()) as {
+      const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         data?: {
@@ -317,6 +317,19 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
         };
       };
       return { ok: res.ok && Boolean(json.ok) && Boolean(json.data), json };
+    } catch (err) {
+      const isAbort =
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.name === 'TimeoutError' || /aborted|timeout/i.test(err.message));
+      return {
+        ok: false,
+        json: {
+          ok: false,
+          error: isAbort
+            ? 'Pembacaan OCR melewati batas waktu. Foto tetap tersimpan — silakan isi manual atau klik OCR Ulang.'
+            : 'Tidak dapat menghubungi layanan OCR saat ini. Silakan isi manual.',
+        },
+      };
     } finally {
       window.clearTimeout(timer);
     }

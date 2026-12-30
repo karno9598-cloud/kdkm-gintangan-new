@@ -19,7 +19,13 @@
 
 ## B. Riwayat Pembaruan Terbaru
 
-### Terbaru · Optimasi Skala 1 Tahun & Pembersihan Riwayat/Cache
+### Terbaru · Simulasi Menyeluruh, Sinkronisasi STB/Faktur & Perlindungan Timeout
+- **Dokumen Terima Barang (STB/Faktur) ke Cloud:** Pengiriman otomatis ke sheet baru **`Terima_Barang_STB`** dan folder Google Drive **`terima_barang/`** lengkap dengan pemulihan saat tarik data dari Sheets.
+- **Pemulihan Mutasi Gudang & Akurasi KPI:** Tarik data dari Sheets kini turut memulihkan riwayat mutasi **`Gudang`**, serta perbaikan kolom referensi KPI **Permintaan Admin** pada **`Ringkasan_Eksekutif`**.
+- **Anti-Timeout & Pesan Jelas:** Pengiriman Cloud Sync otomatis memecah antrean foto dan batch teks kecil dengan melewati hitung ulang ringkasan di batch tengah (`skipSummaryRefresh`), ditambah batas waktu lebih longgar dan pesan bahasa Indonesia jika koneksi/OCR melebihi batas waktu.
+- **Ketahanan Data Lama:** Pencocokan nama karyawan pada absensi dan log login aman terhadap data kosong/lama agar tidak memicu error saat sinkronisasi.
+
+### Optimasi Skala 1 Tahun & Pembersihan Riwayat/Cache
 - Validasi simulasi penuh **365 hari** (semua posisi termasuk **Driver** & karyawan gaptek, aplikasi + Spreadsheet + Google Drive) dengan hasil 0 salah jalur, 0 error rumus, dan 0 foto tanpa keterangan.
 - Optimasi skrip **`Code.gs v9.0`**: penyimpanan permanen `PropertiesService` dibatasi hanya **11 folder utama** (mencegah batas 500 KB di pemakaian 1 tahun+), serta pemformatan ulang Spreadsheet dilakukan **1x per sheet per sinkronisasi** untuk mencegah lambat/timeout.
 - Penyelarasan batas riwayat saat **force logout / tutup shift paksa** di server menjadi **600 shift** dan **3.000 audit**.

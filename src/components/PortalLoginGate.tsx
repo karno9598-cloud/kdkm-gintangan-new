@@ -360,7 +360,7 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
           referencePhotoBase64: emp.photo,
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         verified?: boolean;
         faceDetected?: boolean;

@@ -46,6 +46,8 @@ export async function extractGoodsReceiptFromPhotos(
     return { ok: false, error: 'Belum ada foto STB atau Faktur untuk dipindai.' };
   }
 
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 35000);
   try {
     const res = await fetch('/api/ocr-goods-receipt', {
       method: 'POST',
@@ -57,6 +59,7 @@ export async function extractGoodsReceiptFromPhotos(
           label: p.label,
         })),
       }),
+      signal: controller.signal,
     });
 
     const json = (await res.json().catch(() => null)) as
@@ -74,11 +77,18 @@ export async function extractGoodsReceiptFromPhotos(
     }
 
     return { ok: true, data: json.data, model: json.model };
-  } catch {
+  } catch (err) {
+    const isAbort =
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.name === 'TimeoutError' || /aborted|timeout/i.test(err.message));
     return {
       ok: false,
-      error: 'Koneksi ke layanan baca faktur gagal. Pastikan jaringan stabil lalu coba lagi.',
+      error: isAbort
+        ? 'Pemindaian foto faktur/STB terlalu lama (timeout). Silakan coba ulang atau isi manual.'
+        : 'Koneksi ke layanan baca faktur gagal. Pastikan jaringan stabil lalu coba lagi.',
     };
+  } finally {
+    globalThis.clearTimeout(timer);
   }
 }
 

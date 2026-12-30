@@ -5,6 +5,7 @@ import type {
   AuditLog,
   CashLog,
   Employee,
+  GoodsReceipt,
   Loan,
   LoginLog,
   Member,
@@ -12,6 +13,7 @@ import type {
   ReportArchive,
   SarprasItem,
   ShiftRecord,
+  StockLog,
   SubsidyRecord,
   Transaction,
   VehicleItem,
@@ -45,7 +47,7 @@ export function getGasCodeV7(): string {
     '// Pasang Script Property: SYNC_TOKEN (string rahasia panjang acak)',
     'const ROOT_FOLDER_NAME = "KDKMP_Gintangan_Data";',
     'const ROOT_FOLDER_DESC = "Arsip pusat operasional KDKMP Desa Gintangan, Blimbingsari, Banyuwangi. Setiap foto diberi keterangan petugas, tanggal WIB, shift, dan ID transaksi agar mudah dicari.";',
-    'const ALLOWED_FOLDERS = ["login", "absensi", "jadwal", "karyawan", "subsidi", "sarpras", "kendaraan", "pos", "shift", "arsip"];',
+    'const ALLOWED_FOLDERS = ["login", "absensi", "jadwal", "karyawan", "subsidi", "sarpras", "kendaraan", "pos", "shift", "terima_barang", "arsip"];',
     'const FOLDER_DESCRIPTIONS_ = {',
     '  login: "Foto selfie GPS Portal Login (Masuk / Pulang / Izin). Struktur: login/YYYY-MM/YYYY-MM-DD/",',
     '  absensi: "Foto bukti absensi GPS seluruh karyawan termasuk Driver. Struktur: absensi/YYYY-MM/YYYY-MM-DD_Jenis/",',
@@ -56,9 +58,10 @@ export function getGasCodeV7(): string {
     '  kendaraan: "Foto unit armada, BBM, servis berkala & inspeksi mesin. Struktur: kendaraan/Nopol_Nama/YYYY-MM_Jenis/",',
     '  pos: "Foto bukti bayar QRIS / Transfer transaksi kasir POS. Struktur: pos/YYYY-MM/YYYY-MM-DD/",',
     '  shift: "Foto Open Shift & Close Shift 17:00 WIB (Shift Pagi manual tanpa foto). Struktur: shift/YYYY-MM/YYYY-MM-DD_OPEN|CLOSE_Shift_Petugas/",',
+    '  terima_barang: "Foto serah terima barang & dokumen STB/Faktur gudang. Struktur: terima_barang/YYYY-MM/YYYY-MM-DD_NoDok/",',
     '  arsip: "Dokumen & laporan berkala tambahan (mingguan, bulanan, tahunan)."',
     '};',
-    'const ALL_SHEETS = ["Ringkasan_Eksekutif", "Panduan_Sheet_dan_Drive", "POS", "Buku_Kas", "Open_Shift", "Tutup_Shift", "Subsidi", "Master_Penerima_Subsidi", "Simpan_Pinjam", "Pinjaman_Anggota", "Stok_Barang_Gudang", "Gudang", "Armada_Kendaraan", "Kendaraan", "Sarpras", "Daftar_Karyawan", "Jadwal_Karyawan", "Absensi", "Request_Admin", "Login_Log", "Arsip_Laporan", "Log_Aktivitas_Shift", "Audit_Logs", "Log_Terpadu"];',
+    'const ALL_SHEETS = ["Ringkasan_Eksekutif", "Panduan_Sheet_dan_Drive", "POS", "Buku_Kas", "Open_Shift", "Tutup_Shift", "Subsidi", "Master_Penerima_Subsidi", "Simpan_Pinjam", "Pinjaman_Anggota", "Stok_Barang_Gudang", "Gudang", "Terima_Barang_STB", "Armada_Kendaraan", "Kendaraan", "Sarpras", "Daftar_Karyawan", "Jadwal_Karyawan", "Absensi", "Request_Admin", "Login_Log", "Arsip_Laporan", "Log_Aktivitas_Shift", "Audit_Logs", "Log_Terpadu"];',
     'const SHEET_THEMES_ = {',
     '  Ringkasan_Eksekutif:     { group: "Ringkasan & Panduan", tab: "#0F172A", header: "#1E293B", stripe: "#F1F5F9" },',
     '  Panduan_Sheet_dan_Drive: { group: "Ringkasan & Panduan", tab: "#0F172A", header: "#334155", stripe: "#F8FAFC" },',
@@ -72,6 +75,7 @@ export function getGasCodeV7(): string {
     '  Pinjaman_Anggota:        { group: "Simpan Pinjam",       tab: "#4F46E5", header: "#4338CA", stripe: "#EEF2FF" },',
     '  Stok_Barang_Gudang:      { group: "Gudang & Stok",       tab: "#D97706", header: "#92400E", stripe: "#FFFBEB" },',
     '  Gudang:                  { group: "Gudang & Stok",       tab: "#D97706", header: "#B45309", stripe: "#FFFBEB" },',
+    '  Terima_Barang_STB:       { group: "Gudang & Stok",       tab: "#F59E0B", header: "#92400E", stripe: "#FFFBEB" },',
     '  Armada_Kendaraan:        { group: "Armada & Sarpras",    tab: "#2563EB", header: "#1E40AF", stripe: "#EFF6FF" },',
     '  Kendaraan:               { group: "Armada & Sarpras",    tab: "#2563EB", header: "#1D4ED8", stripe: "#EFF6FF" },',
     '  Sarpras:                 { group: "Armada & Sarpras",    tab: "#3B82F6", header: "#1E40AF", stripe: "#EFF6FF" },',
@@ -364,15 +368,23 @@ export function getGasCodeV7(): string {
     '      if (hName === "Detail_JSON" || hName === "KPI_JSON") {',
     '        sh.setColumnWidth(c, 130);',
     '      } else if (/^(Catatan|Catatan_Penting|Alasan_Selisih|Alamat|Alamat_Lengkap|Ringkasan|Detail|Keterangan|Isi_Pesan_Ringkas|Daftar_Item)$/i.test(hName)) {',
-    '        sh.autoResizeColumn(c);',
-    '        var cw = sh.getColumnWidth(c);',
-    '        if (cw < 180) sh.setColumnWidth(c, 180);',
-    '        if (cw > 340) sh.setColumnWidth(c, 340);',
+    '        if (lastRow <= 120) {',
+    '          sh.autoResizeColumn(c);',
+    '          var cw = sh.getColumnWidth(c);',
+    '          if (cw < 180) sh.setColumnWidth(c, 180);',
+    '          if (cw > 340) sh.setColumnWidth(c, 340);',
+    '        } else if (sh.getColumnWidth(c) < 180) {',
+    '          sh.setColumnWidth(c, 260);',
+    '        }',
     '      } else {',
-    '        sh.autoResizeColumn(c);',
-    '        var w = sh.getColumnWidth(c);',
-    '        if (w < 110) sh.setColumnWidth(c, 110);',
-    '        if (w > 280) sh.setColumnWidth(c, 280);',
+    '        if (lastRow <= 120) {',
+    '          sh.autoResizeColumn(c);',
+    '          var w = sh.getColumnWidth(c);',
+    '          if (w < 110) sh.setColumnWidth(c, 110);',
+    '          if (w > 280) sh.setColumnWidth(c, 280);',
+    '        } else if (sh.getColumnWidth(c) < 110) {',
+    '          sh.setColumnWidth(c, 145);',
+    '        }',
     '      }',
     '    }',
     '  } catch (_) {}',
@@ -494,6 +506,7 @@ export function getGasCodeV7(): string {
     '      ["GUDANG STOK", "SKU Stok Menipis", fCountIfH("Stok_Barang_Gudang", "Status_Stok", "", "Stok Menipis"), "SKU", "Stok <= Batas Minimum"],',
     '      ["GUDANG STOK", "SKU Stok Habis", fCountIfH("Stok_Barang_Gudang", "Status_Stok", "", "Habis"), "SKU", "Stok = 0"],',
     '      ["GUDANG STOK", "Total Nilai Valuasi Stok Gudang (Harga Beli)", fSumH("Stok_Barang_Gudang", "Nilai_Stok_Rp", "M"), "Rp", "Sheet Stok_Barang_Gudang (Nilai_Stok_Rp)"],',
+    '      ["GUDANG STOK", "Jumlah Dokumen Terima Barang (STB/Faktur)", fCount("Terima_Barang_STB"), "Dokumen", "Sheet Terima_Barang_STB"],',
     '      ["ARMADA & BBM", "Jumlah Unit Kendaraan Operasional", fCount("Armada_Kendaraan"), "Unit", "Sheet Armada_Kendaraan"],',
     '      ["ARMADA & BBM", "Total Konsumsi Bahan Bakar (BBM)", fSumH("Kendaraan", "Liter_BBM", "M"), "Liter", "Sheet Kendaraan (Liter_BBM)"],',
     '      ["ARMADA & SERVIS", "Total Biaya BBM, Servis & Operasional Armada", fSumH("Kendaraan", "Biaya_Rp", "Y"), "Rp", "Sheet Kendaraan (Biaya_Rp)"],',
@@ -501,7 +514,7 @@ export function getGasCodeV7(): string {
     '      ["ARMADA & CEK", "Jumlah Inspeksi Cek Unit & Uji Mesin", fCountIfH("Kendaraan", "Jenis_Log", "G", "Cek Kendaraan"), "Inspeksi", "Sheet Kendaraan (Jenis_Log = Cek Kendaraan)"],',
     '      ["SDM & ABSENSI", "Jumlah Karyawan Aktif", fCountIfH("Daftar_Karyawan", "Status_Aktif", "F", "Aktif"), "Karyawan", "Sheet Daftar_Karyawan (Status_Aktif = Aktif)"],',
     '      ["SDM & ABSENSI", "Total Catatan Absensi GPS (termasuk Driver)", fCount("Absensi"), "Log", "Sheet Absensi"],',
-    '      ["SDM & AKSES", "Permintaan Admin Menunggu (termasuk Keluarkan Akun)", fCountIfH("Request_Admin", "Status_Approval", "K", "Menunggu Admin"), "Request", "Sheet Request_Admin (Status_Approval)"],',
+    '      ["SDM & AKSES", "Permintaan Admin Menunggu (termasuk Keluarkan Akun)", fCountIfH("Request_Admin", "Status_Approval", "L", "Menunggu Admin"), "Request", "Sheet Request_Admin (Status_Approval)"],',
     '      ["SARPRAS", "Jumlah Aset Sarana & Prasarana", fCount("Sarpras"), "Aset", "Sheet Sarpras"]',
     '    ];',
     '    sh.getRange(1, 1, rows.length, 5).setValues(rows);',
@@ -642,6 +655,7 @@ export function getGasCodeV7(): string {
     '  if (k === "subsidi") return "Subsidi";',
     '  if (k === "produk") return "Stok_Barang_Gudang";',
     '  if (k === "gudang") return "Gudang";',
+    '  if (k === "terima_barang") return "Terima_Barang_STB";',
     '  if (k === "sarpras") return "Sarpras";',
     '  if (k === "armada") return "Armada_Kendaraan";',
     '  if (k === "kendaraan") return "Kendaraan";',
@@ -1171,7 +1185,9 @@ export function getGasCodeV7(): string {
     '      if (targetSh) styleSheetNeat_(targetSh, activeDirtySheets_[sName]);',
     '    });',
     '    activeDirtySheets_ = null;',
-    '    refreshExecutiveSummary_(ss);',
+    '    if (!d.skipSummaryRefresh) {',
+    '      refreshExecutiveSummary_(ss);',
+    '    }',
     '    return jsonOut_({ ok: true, syncedItems: logRows.length, syncedArchives: (d.reportArchives || []).length });',
     '  } catch (err) {',
     '    activeDirtySheets_ = null;',
@@ -1200,9 +1216,10 @@ export function countPendingSync(state: AppState): number {
     state.vehicles.filter((x) => x.syncStatus === 'pending').length +
     state.vehicleLogs.filter((x) => x.syncStatus === 'pending').length +
     state.stockLogs.filter((x) => x.syncStatus === 'pending').length +
+    (state.goodsReceipts || []).filter((x) => x.syncStatus === 'pending').length +
     (state.activeShift?.syncStatus === 'pending' ? 1 : 0) +
     state.shifts.filter((x) => x.syncStatus === 'pending').length +
-    state.auditLogs.filter((x) => x.syncStatus === 'pending').length +
+    Math.min(state.auditLogs.filter((x) => x.syncStatus === 'pending').length, 500) +
     state.reportArchives.filter((x) => x.syncStatus === 'pending').length
   );
 }
@@ -1976,6 +1993,44 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 13b. Terima Barang / STB & Faktur (Terima_Barang_STB + terima_barang/{YYYY-MM}/{YYYY-MM-DD}_{DocNo}/)
+  for (const gr of (state.goodsReceipts || []).filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(gr.receivedAtISO);
+    const totalQty = (gr.items || []).reduce((sum, it) => sum + safeNum(it.qty, 0), 0);
+    const firstPhoto = [...(gr.documentPhotos || []), ...(gr.handoverPhotos || [])].find(
+      (p) => p.photo && p.photo.startsWith('data:image')
+    );
+    const docSlug = cleanFileName(`${gr.docType}_${gr.docNumber || gr.id}`);
+    const fname = firstPhoto
+      ? `${dp.date}_${dp.time}_STB_${docSlug}_${cleanFileName(gr.supplier || 'Supplier')}.jpg`
+      : '-';
+    items.push({
+      id: gr.id,
+      tanggal: gr.receivedAtISO,
+      tanggalPendek: dp.date,
+      sumber: gr.supplier || gr.receiverName || 'Supplier',
+      kategori: 'terima_barang',
+      ringkasan: `[${gr.docType}] ${gr.docNumber || gr.id} · ${gr.supplier || '-'} · ${(gr.items || []).length} item (${totalQty} unit)${gr.totalAmount ? ` · ${formatRp(gr.totalAmount)}` : ''}`,
+      namaFile: fname,
+      detail: {
+        ...gr,
+        handoverPhotos: (gr.handoverPhotos || []).map((p) => ({ ...p, photo: '' })),
+        documentPhotos: (gr.documentPhotos || []).map((p) => ({ ...p, photo: '' })),
+      },
+      ...(firstPhoto
+        ? {
+            media: {
+              folder: 'terima_barang',
+              subfolder: `${dp.month}/${dp.date}_${docSlug}`,
+              fileName: fname,
+              mimeType: 'image/jpeg',
+              base64: firstPhoto.photo,
+            },
+          }
+        : {}),
+    });
+  }
+
   // 14. Open Shift (shift/{YYYY-MM}/{YYYY-MM-DD}_OPEN_{Shift}_{Petugas}/)
   if (state.activeShift && state.activeShift.syncStatus === 'pending') {
     const os = state.activeShift;
@@ -2192,48 +2247,82 @@ export async function pushCloudViaProxy(
 
   const photoItems = pendingItems.filter((it) => it.media?.base64);
   const textItems = pendingItems.filter((it) => !it.media?.base64);
+  const TEXT_BATCH_SIZE = 8;
+  const totalRequests =
+    Math.ceil(textItems.length / TEXT_BATCH_SIZE) +
+    photoItems.length +
+    (pendingArchives.length > 0 ? 1 : 0);
+  let requestIdx = 0;
   let syncedCount = 0;
 
-  for (let i = 0; i < textItems.length; i += 15) {
-    const batch = textItems.slice(i, i + 15);
-    const res = await fetch('/api/cloud/push', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ ...urlField, ...tokenField, payload: { items: batch } }),
-    });
-    const json = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !json.ok) {
-      return { ok: false, error: json.error || 'Gagal mengirim batch transaksi ke Cloud.' };
+  const postBatch = async (payload: Record<string, unknown>, fallbackError: string) => {
+    requestIdx += 1;
+    const isLast = requestIdx >= totalRequests;
+    const body = {
+      ...urlField,
+      ...tokenField,
+      payload: isLast ? payload : { ...payload, skipSummaryRefresh: true },
+    };
+    try {
+      const res = await fetch('/api/cloud/push', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        const rawErr = json.error || fallbackError;
+        const cleanErr = /aborted|timeout/i.test(rawErr)
+          ? 'Koneksi ke Google Apps Script terlalu lama (timeout). Tunggu beberapa detik lalu coba kirim ulang.'
+          : rawErr;
+        return { ok: false as const, error: cleanErr };
+      }
+      return { ok: true as const };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const cleanErr = /aborted|timeout/i.test(msg)
+        ? 'Koneksi ke Google Apps Script terputus karena terlalu lama (timeout). Coba kirim ulang.'
+        : msg || fallbackError;
+      return { ok: false as const, error: cleanErr };
+    }
+  };
+
+  for (let i = 0; i < textItems.length; i += TEXT_BATCH_SIZE) {
+    const batch = textItems.slice(i, i + TEXT_BATCH_SIZE);
+    const r = await postBatch({ items: batch }, 'Gagal mengirim batch transaksi ke Cloud.');
+    if (!r.ok) {
+      return {
+        ok: false,
+        syncedCount,
+        error: syncedCount > 0 ? `${syncedCount} item terkirim, lalu terhenti: ${r.error}` : r.error,
+      };
     }
     syncedCount += batch.length;
   }
 
   for (const item of photoItems) {
-    const res = await fetch('/api/cloud/push', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ ...urlField, ...tokenField, payload: { items: [item] } }),
-    });
-    const json = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !json.ok) {
-      return { ok: false, error: json.error || `Gagal sinkron item ${item.id}.` };
+    const r = await postBatch({ items: [item] }, `Gagal sinkron item ${item.id}.`);
+    if (!r.ok) {
+      return {
+        ok: false,
+        syncedCount,
+        error: syncedCount > 0 ? `${syncedCount} item terkirim, lalu terhenti: ${r.error}` : r.error,
+      };
     }
     syncedCount += 1;
   }
 
   if (pendingArchives.length > 0) {
-    const res = await fetch('/api/cloud/push', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        ...urlField,
-        ...tokenField,
-        payload: { items: [], reportArchives: pendingArchives },
-      }),
-    });
-    const json = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !json.ok) {
-      return { ok: false, error: json.error || 'Gagal mengirim arsip laporan.' };
+    const r = await postBatch(
+      { items: [], reportArchives: pendingArchives },
+      'Gagal mengirim arsip laporan.'
+    );
+    if (!r.ok) {
+      return {
+        ok: false,
+        syncedCount,
+        error: syncedCount > 0 ? `${syncedCount} item terkirim, lalu terhenti: ${r.error}` : r.error,
+      };
     }
     syncedCount += pendingArchives.length;
   }
@@ -2282,26 +2371,31 @@ export async function pullCloudViaProxy(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
   const trimmedUrl = (url || '').trim();
-  const res = await fetch('/api/cloud/pull', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      ...(trimmedUrl ? { url: trimmedUrl } : {}),
-      ...(syncToken ? { syncToken } : {}),
-    }),
-  });
-  const json = (await res.json()) as {
-    ok?: boolean;
-    error?: string;
-    pulledAt?: string;
-    data?: Record<string, Array<Record<string, unknown>>>;
-  };
-  if (!res.ok || !json.ok || !json.data) {
-    return { ok: false, error: json.error || 'Gagal menarik data live dari Sheets.' };
-  }
+  try {
+    const res = await fetch('/api/cloud/pull', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...(trimmedUrl ? { url: trimmedUrl } : {}),
+        ...(syncToken ? { syncToken } : {}),
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      pulledAt?: string;
+      data?: Record<string, Array<Record<string, unknown>>>;
+    };
+    if (!res.ok || !json.ok || !json.data) {
+      const rawErr = json.error || 'Gagal menarik data live dari Sheets.';
+      const cleanErr = /aborted|timeout/i.test(rawErr)
+        ? 'Koneksi ke Google Apps Script terlalu lama (timeout). Tunggu beberapa detik lalu coba tarik ulang.'
+        : rawErr;
+      return { ok: false, error: cleanErr };
+    }
 
-  const d = json.data;
-  const next: AppState = { ...currentState };
+    const d = json.data;
+    const next: AppState = { ...currentState };
 
   if (Array.isArray(d.Stok_Barang_Gudang) && d.Stok_Barang_Gudang.length > 0) {
     const serverProds: Product[] = d.Stok_Barang_Gudang.map((r) => {
@@ -2622,6 +2716,70 @@ export async function pullCloudViaProxy(
       };
     });
     next.transactions = mergeByKey(currentState.transactions, serverPos, (x) => x.id);
+  }
+
+  if (Array.isArray(d.Gudang) && d.Gudang.length > 0) {
+    const serverStockLogs: StockLog[] = [];
+    for (const r of d.Gudang) {
+      const det = parseDetailJson(r.Detail_JSON);
+      const id = String(det.id || r.ID || '').trim();
+      if (!id) continue;
+      serverStockLogs.push({
+        id,
+        date: String(det.date || r.Waktu_WIB || r.Tanggal || new Date().toISOString()),
+        productId: String(det.productId || ''),
+        productName: String(det.productName || r.Sumber || '-'),
+        type: (['Masuk', 'Keluar', 'Rusak', 'Opname'].includes(String(det.type))
+          ? String(det.type)
+          : 'Masuk') as StockLog['type'],
+        qty: safeNum(det.qty, 0),
+        note: String(det.note || r.Ringkasan || ''),
+        batch: String(det.batch || ''),
+        syncStatus: 'synced',
+      });
+    }
+    if (serverStockLogs.length > 0) {
+      next.stockLogs = mergeByKey(currentState.stockLogs, serverStockLogs, (x) => x.id);
+    }
+  }
+
+  if (Array.isArray(d.Terima_Barang_STB) && d.Terima_Barang_STB.length > 0) {
+    const serverReceipts: GoodsReceipt[] = [];
+    for (const r of d.Terima_Barang_STB) {
+      const det = parseDetailJson(r.Detail_JSON);
+      const id = String(det.id || r.ID || '').trim();
+      if (!id) continue;
+      serverReceipts.push({
+        id,
+        docType: (det.docType as GoodsReceipt['docType']) || 'STB',
+        docNumber: String(det.docNumber || id),
+        receivedAtISO: String(det.receivedAtISO || r.Waktu_WIB || r.Tanggal || new Date().toISOString()),
+        receivedAtText: String(det.receivedAtText || r.Waktu_WIB || r.Tanggal || ''),
+        supplier: String(det.supplier || r.Sumber || '-'),
+        receiverName: String(det.receiverName || '-'),
+        receiverRole: String(det.receiverRole || '-'),
+        location: String(det.location || '-'),
+        lat: typeof det.lat === 'number' ? det.lat : null,
+        lng: typeof det.lng === 'number' ? det.lng : null,
+        items: Array.isArray(det.items) ? (det.items as GoodsReceipt['items']) : [],
+        totalAmount: det.totalAmount !== undefined ? safeNum(det.totalAmount, 0) : undefined,
+        overallQuality: (det.overallQuality as GoodsReceipt['overallQuality']) || 'Baik',
+        handoverPhotos: Array.isArray(det.handoverPhotos)
+          ? (det.handoverPhotos as GoodsReceipt['handoverPhotos'])
+          : [],
+        documentPhotos: Array.isArray(det.documentPhotos)
+          ? (det.documentPhotos as GoodsReceipt['documentPhotos'])
+          : [],
+        notes: String(det.notes || r.Ringkasan || ''),
+        scanMode: det.scanMode as GoodsReceipt['scanMode'],
+        stockUpdated: Boolean(det.stockUpdated),
+        pdfFileName: String(det.pdfFileName || `${id}.pdf`),
+        syncStatus: 'synced',
+      });
+    }
+    if (serverReceipts.length > 0) {
+      next.goodsReceipts = mergeByKey(currentState.goodsReceipts || [], serverReceipts, (x) => x.id);
+    }
   }
 
   if (Array.isArray(d.Subsidi) && d.Subsidi.length > 0) {
@@ -3045,9 +3203,16 @@ export async function pullCloudViaProxy(
     next.reportArchives = mergeByKey(currentState.reportArchives, serverArs, (x) => x.id);
   }
 
-  return {
-    ok: true,
-    nextState: next,
-    pulledAt: json.pulledAt || formatDateTimeID(new Date().toISOString()),
-  };
+    return {
+      ok: true,
+      nextState: next,
+      pulledAt: json.pulledAt || formatDateTimeID(new Date().toISOString()),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    const cleanErr = /aborted|timeout/i.test(msg)
+      ? 'Koneksi ke Google Apps Script terputus karena terlalu lama (timeout). Coba tarik ulang.'
+      : msg || 'Gagal menarik data live dari Google Sheets.';
+    return { ok: false, error: cleanErr };
+  }
 }

@@ -1739,7 +1739,12 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
-      const json = (await res.json()) as { ok?: boolean; token?: string; username?: string; error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        username?: string;
+        error?: string;
+      };
       if (!res.ok || !json.ok || !json.token) {
         return { ok: false, error: json.error || 'Gagal membuat akun Admin.' };
       }
@@ -1779,7 +1784,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
-      const json = (await res.json()) as {
+      const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;
         username?: string;
@@ -1851,7 +1856,7 @@ export default function App() {
         },
         body: JSON.stringify({ oldPassword, newPassword }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) {
         return { ok: false, error: json.error || 'Gagal memperbarui password.' };
       }
@@ -2179,6 +2184,15 @@ export default function App() {
       );
       return;
     }
+    if (autoSyncInFlightRef.current) {
+      notify('Sinkronisasi otomatis sedang berlangsung, tunggu beberapa detik lalu coba lagi.', 'info');
+      return;
+    }
+    if (autoSyncTimerRef.current) {
+      window.clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+    autoSyncInFlightRef.current = true;
     setSyncing(true);
     const snapshot = stateRef.current;
     const uploadedIds = captureSyncedIds(snapshot);
@@ -2203,7 +2217,16 @@ export default function App() {
           ? `${res.syncedCount} item tersinkron ke akun pusat Google Sheets & Drive.`
           : 'Semua data sudah tersinkron dengan akun pusat.'
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      notify(
+        /aborted|timeout/i.test(msg)
+          ? 'Koneksi ke Google Apps Script terlalu lama (timeout). Tunggu beberapa detik lalu coba kirim ulang.'
+          : msg || 'Gagal mengirim data ke akun pusat.',
+        'error'
+      );
     } finally {
+      autoSyncInFlightRef.current = false;
       setSyncing(false);
     }
   };
@@ -2219,6 +2242,15 @@ export default function App() {
       );
       return;
     }
+    if (autoSyncInFlightRef.current) {
+      notify('Sinkronisasi sedang berlangsung, tunggu beberapa detik lalu coba lagi.', 'info');
+      return;
+    }
+    if (autoSyncTimerRef.current) {
+      window.clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+    autoSyncInFlightRef.current = true;
     setPulling(true);
     try {
       const res = await pullCloudViaProxy(
@@ -2234,6 +2266,7 @@ export default function App() {
       const pulledState = res.nextState;
       stateRef.current = pulledState;
       setState(pulledState);
+      void saveStoredState(pulledState);
       const { activeLogin: _omitLogin, ...pulledPayload } = pulledState;
       emitLiveDelta('cloud-pull', 'Data live ditarik dari Google Sheets', pulledPayload);
       const timeStr = new Date().toLocaleTimeString('id-ID', {
@@ -2243,7 +2276,16 @@ export default function App() {
       });
       setLiveTimeLabel(`${timeStr} WIB`);
       notify('Data live berhasil diperbarui dari Google Sheets.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      notify(
+        /aborted|timeout/i.test(msg)
+          ? 'Koneksi ke Google Apps Script terlalu lama (timeout). Tunggu beberapa detik lalu coba tarik ulang.'
+          : msg || 'Gagal menarik data live dari Google Sheets.',
+        'error'
+      );
     } finally {
+      autoSyncInFlightRef.current = false;
       setPulling(false);
     }
   };
@@ -4546,7 +4588,7 @@ export default function App() {
           headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (!res.ok) return;
-        const json = (await res.json()) as {
+        const json = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           autoExportEnabled?: ReportExportStatus['autoExportEnabled'];
           exportedPeriods?: ReportExportStatus['exportedPeriods'];

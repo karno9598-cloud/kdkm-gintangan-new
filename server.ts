@@ -182,9 +182,11 @@ async function fetchAppsScriptSafe(
   let currentUrl = validateAppsScriptUrl(targetUrl).toString();
   const maxRedirects = 5;
 
+  const timeoutMs = options.method === 'POST' ? 60000 : 45000;
+
   for (let i = 0; i < maxRedirects; i += 1) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 25000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const response = await fetch(currentUrl, {
         method: i === 0 ? options.method : 'GET',
@@ -216,6 +218,15 @@ async function fetchAppsScriptSafe(
 
       const text = await response.text();
       return { status: response.status, text };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'AbortError' || name === 'TimeoutError' || /aborted/i.test(msg)) {
+        throw new Error(
+          'Koneksi ke Google Apps Script terlalu lama (timeout). Pastikan jaringan stabil, tunggu beberapa detik lalu tekan Kirim Data lagi.'
+        );
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -3871,10 +3882,15 @@ app.post('/api/telegram/send', async (req: Request, res: Response) => {
       photoCount: parsedImages.length,
       ...(migratedToChatId ? { migratedToChatId } : {}),
     });
-  } catch {
-    res.status(502).json({
+  } catch (err) {
+    const isAbort =
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.name === 'TimeoutError' || /aborted|timeout/i.test(err.message));
+    res.status(isAbort ? 504 : 502).json({
       ok: false,
-      error: 'Tidak dapat terhubung ke server Telegram Bot API.',
+      error: isAbort
+        ? 'Pengiriman ke Telegram melewati batas waktu (timeout). Silakan coba kirim ulang.'
+        : 'Tidak dapat terhubung ke server Telegram Bot API.',
     });
   }
 });

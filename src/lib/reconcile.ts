@@ -88,15 +88,35 @@ function detectMime(dataUrl: string): 'image/jpeg' | 'image/png' | 'image/webp' 
 }
 
 export async function runTransferOcr(photoDataUrl: string): Promise<TransferOcrResponse> {
-  const res = await fetch('/api/ocr-shift', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      imageBase64: photoDataUrl,
-      mimeType: detectMime(photoDataUrl),
-      docType: 'TRANSFER',
-    }),
-  });
-  const json = (await res.json()) as TransferOcrResponse;
-  return json;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const res = await fetch('/api/ocr-shift', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageBase64: photoDataUrl,
+        mimeType: detectMime(photoDataUrl),
+        docType: 'TRANSFER',
+      }),
+      signal: ctrl.signal,
+    });
+    const json = (await res.json().catch(() => ({}))) as TransferOcrResponse;
+    if (!res.ok && !json.error) {
+      return { ok: false, error: 'Layanan OCR sedang sibuk atau belum tersedia. Silakan isi manual.' };
+    }
+    return json;
+  } catch (err) {
+    const isAbort =
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.name === 'TimeoutError' || /aborted|timeout/i.test(err.message));
+    return {
+      ok: false,
+      error: isAbort
+        ? 'Pembacaan OCR bukti transfer melewati batas waktu. Silakan isi nominal manual.'
+        : 'Tidak dapat menghubungi layanan OCR saat ini. Silakan isi manual.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

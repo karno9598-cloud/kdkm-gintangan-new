@@ -452,6 +452,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       });
     }
 
+    const ocrCtrl = new AbortController();
+    const ocrTimer = window.setTimeout(() => ocrCtrl.abort(), 25000);
     try {
       const res = await fetch('/api/ocr-shift', {
         method: 'POST',
@@ -461,8 +463,9 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
           mimeType: detectMimeType(photoDataUrl),
           docType,
         }),
+        signal: ocrCtrl.signal,
       });
-      const json = (await res.json()) as {
+      const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         data?: {
@@ -589,14 +592,20 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
           });
         }
       }
-    } catch {
-      const msg = 'Tidak dapat menghubungi layanan OCR (offline/gangguan jaringan). Silakan isi manual.';
+    } catch (err) {
+      const isAbort =
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.name === 'TimeoutError' || /aborted|timeout/i.test(err.message));
+      const msg = isAbort
+        ? 'Pembacaan OCR melewati batas waktu (timeout). Silakan isi manual atau coba ulang.'
+        : 'Tidak dapat menghubungi layanan OCR (offline/gangguan jaringan). Silakan isi manual.';
       if (docType === 'STRUK') {
         setStrukOcrMessage({ text: msg, tone: 'warn' });
       } else {
         setTokenOcrMessage({ text: msg, tone: 'warn' });
       }
     } finally {
+      window.clearTimeout(ocrTimer);
       if (docType === 'STRUK') setStrukOcrLoading(false);
       else setTokenOcrLoading(false);
     }
