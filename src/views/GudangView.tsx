@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Lock,
   PackageCheck,
+  Pencil,
   Plus,
   Printer,
   Search,
@@ -12,7 +13,7 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import type { GoodsReceipt, Product, StockLog } from '../types';
-import { copyToClipboard, formatDateTimeID, isSafeHttpUrl, safeNum } from '../lib/format';
+import { copyToClipboard, formatDateTimeID, formatRp, isSafeHttpUrl, safeNum } from '../lib/format';
 import { Modal } from '../components/Modal';
 import { GoodsReceiptSection } from '../components/GoodsReceiptSection';
 
@@ -34,7 +35,14 @@ interface GudangViewProps {
     batch: string;
     note: string;
   }) => void;
+  onUpdateProductPrice?: (payload: {
+    productId: string;
+    buyPrice: number;
+    sellPrice: number;
+    note?: string;
+  }) => void;
   onSaveGoodsReceipt: (receipt: GoodsReceipt, updateStock: boolean) => void;
+  onOpenTelegramReceipt?: (receipt: GoodsReceipt) => void;
   onOpenPhoto: (src: string, title: string) => void;
   onPrintBA: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -52,7 +60,9 @@ export const GudangView: React.FC<GudangViewProps> = ({
   poFormUrl,
   onSaveFormUrls,
   onMutateStock,
+  onUpdateProductPrice,
   onSaveGoodsReceipt,
+  onOpenTelegramReceipt,
   onOpenPhoto,
   onPrintBA,
   onNotify,
@@ -66,6 +76,45 @@ export const GudangView: React.FC<GudangViewProps> = ({
   const [qty, setQty] = useState('10');
   const [batch, setBatch] = useState('');
   const [note, setNote] = useState('');
+
+  const [priceTarget, setPriceTarget] = useState<Product | null>(null);
+  const [buyPriceInput, setBuyPriceInput] = useState('');
+  const [sellPriceInput, setSellPriceInput] = useState('');
+  const [priceNote, setPriceNote] = useState('');
+
+  const openPriceModal = (product: Product) => {
+    if (!isAdmin || readOnly) {
+      onNotify('Hanya Admin / Manager terverifikasi yang dapat mengubah harga barang.', 'error');
+      return;
+    }
+    setPriceTarget(product);
+    setBuyPriceInput(String(safeNum(product.buyPrice, 0)));
+    setSellPriceInput(String(safeNum(product.sellPrice, 0)));
+    setPriceNote('');
+  };
+
+  const handleSubmitPrice = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!priceTarget || !onUpdateProductPrice || !isAdmin || readOnly) return;
+    const nextBuy = Math.round(safeNum(buyPriceInput, -1));
+    const nextSell = Math.round(safeNum(sellPriceInput, -1));
+    if (nextBuy < 0 || nextSell < 0) {
+      onNotify('Harga beli dan harga jual wajib berupa angka 0 atau lebih.', 'error');
+      return;
+    }
+    if (nextBuy === safeNum(priceTarget.buyPrice) && nextSell === safeNum(priceTarget.sellPrice)) {
+      onNotify('Tidak ada perubahan harga untuk disimpan.', 'info');
+      setPriceTarget(null);
+      return;
+    }
+    onUpdateProductPrice({
+      productId: priceTarget.id,
+      buyPrice: nextBuy,
+      sellPrice: nextSell,
+      note: priceNote.trim() || undefined,
+    });
+    setPriceTarget(null);
+  };
 
   const [soDraft, setSoDraft] = useState(soFormUrl);
   const [poDraft, setPoDraft] = useState(poFormUrl);
@@ -173,6 +222,7 @@ export const GudangView: React.FC<GudangViewProps> = ({
           readOnly={readOnly}
           openCreateSignal={openCreateSignal}
           onSaveReceipt={onSaveGoodsReceipt}
+          onOpenTelegramReceipt={onOpenTelegramReceipt}
           onOpenPhoto={onOpenPhoto}
           onNotify={onNotify}
         />
@@ -429,24 +479,46 @@ export const GudangView: React.FC<GudangViewProps> = ({
 
       <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
         <div className="overflow-x-auto clean-scroll">
-          <table className="w-full min-w-[600px] text-left text-xs">
+          <table className="w-full min-w-[760px] text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
               <tr>
                 <th className="px-4 py-3 sm:px-5 font-semibold">SKU &amp; Barang</th>
+                <th className="px-4 py-3 font-semibold text-right">Harga Beli</th>
+                <th className="px-4 py-3 font-semibold text-right">Harga Jual</th>
                 <th className="px-4 py-3 font-semibold">Batch / Kedaluwarsa</th>
                 <th className="px-4 py-3 font-semibold text-right">Tersedia</th>
                 <th className="px-4 py-3 font-semibold text-right">In-Transit</th>
-                <th className="px-4 py-3 sm:px-5 font-semibold text-center">Status</th>
+                <th className="px-4 py-3 font-semibold text-center">Status</th>
+                {isAdmin && !readOnly && (
+                  <th className="px-4 py-3 sm:px-5 font-semibold text-right">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map((p) => {
                 const low = safeNum(p.stock) <= safeNum(p.minStock);
+                const margin = safeNum(p.sellPrice) - safeNum(p.buyPrice);
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-3 sm:px-5">
                       <p className="font-semibold text-slate-900">{p.name}</p>
-                      <p className="font-mono text-[11px] text-slate-500">{p.sku}</p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {p.sku} · {p.category}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                      {formatRp(p.buyPrice)}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      <p className="font-bold text-slate-900">{formatRp(p.sellPrice)}</p>
+                      <p
+                        className={`text-[10px] font-medium ${
+                          margin < 0 ? 'text-red-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        Margin {margin >= 0 ? '+' : ''}
+                        {formatRp(margin)}
+                      </p>
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-mono text-[11px] text-slate-700">{p.batch || '-'}</p>
@@ -458,12 +530,24 @@ export const GudangView: React.FC<GudangViewProps> = ({
                     <td className="px-4 py-3 text-right tabular-nums text-blue-700">
                       {safeNum(p.inTransit)}
                     </td>
-                    <td className="px-4 py-3 sm:px-5 text-center">
+                    <td className="px-4 py-3 text-center">
                       <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${low ? 'text-amber-700' : 'text-emerald-700'}`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${low ? 'bg-amber-500' : 'bg-emerald-500'}`} />
                         {low ? 'Perlu Reorder' : 'Aman'}
                       </span>
                     </td>
+                    {isAdmin && !readOnly && (
+                      <td className="px-4 py-3 sm:px-5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => openPriceModal(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap"
+                        >
+                          <Pencil className="w-3 h-3 text-red-700" />
+                          Ubah Harga
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -583,6 +667,143 @@ export const GudangView: React.FC<GudangViewProps> = ({
             Simpan Mutasi
           </button>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(priceTarget)}
+        title="Ubah Harga Barang (Admin / Manager)"
+        onClose={() => setPriceTarget(null)}
+        maxWidth="max-w-md"
+      >
+        {priceTarget && (() => {
+          const draftBuy = Math.round(safeNum(buyPriceInput, 0));
+          const draftSell = Math.round(safeNum(sellPriceInput, 0));
+          const margin = draftSell - draftBuy;
+          const marginPct = draftBuy > 0 ? (margin / draftBuy) * 100 : 0;
+          const sellDiff = draftSell - safeNum(priceTarget.sellPrice, 0);
+          return (
+            <form onSubmit={handleSubmitPrice} className="space-y-3.5 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <p className="text-sm font-bold text-slate-900">{priceTarget.name}</p>
+                <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                  {priceTarget.sku} · {priceTarget.category} · Stok {priceTarget.stock}{' '}
+                  {priceTarget.unit}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="edit-buy-price"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Harga Beli (Rp) *
+                  </label>
+                  <input
+                    id="edit-buy-price"
+                    type="number"
+                    min={0}
+                    step={100}
+                    required
+                    value={buyPriceInput}
+                    onChange={(e) => setBuyPriceInput(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-sm tabular-nums text-slate-900 focus:border-red-700"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                    Sebelumnya: {formatRp(priceTarget.buyPrice)}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="edit-sell-price"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Harga Jual (Rp) *
+                  </label>
+                  <input
+                    id="edit-sell-price"
+                    type="number"
+                    min={0}
+                    step={100}
+                    required
+                    value={sellPriceInput}
+                    onChange={(e) => setSellPriceInput(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold tabular-nums text-slate-900 focus:border-red-700"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                    Sebelumnya: {formatRp(priceTarget.sellPrice)}
+                    {sellDiff !== 0 && (
+                      <span
+                        className={`ml-1 font-semibold ${
+                          sellDiff > 0 ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        ({sellDiff > 0 ? '+' : ''}
+                        {formatRp(sellDiff)})
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 tabular-nums ${
+                  margin < 0
+                    ? 'border-red-200 bg-red-50 text-red-900'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                }`}
+              >
+                <span className="font-semibold">
+                  {margin < 0 ? 'Peringatan: Harga jual di bawah harga beli' : 'Estimasi Margin per Unit'}
+                </span>
+                <strong className="font-bold">
+                  {margin >= 0 ? '+' : ''}
+                  {formatRp(margin)}
+                  {draftBuy > 0 ? ` (${marginPct.toFixed(1)}%)` : ''}
+                </strong>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-price-note"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Alasan / Catatan Perubahan Harga (opsional)
+                </label>
+                <input
+                  id="edit-price-note"
+                  type="text"
+                  value={priceNote}
+                  onChange={(e) => setPriceNote(e.target.value)}
+                  placeholder="Contoh: penyesuaian harga supplier / HET terbaru"
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-red-700"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Harga baru otomatis langsung berlaku di POS kasir seluruh perangkat dan tersinkron ke
+                Google Sheets.
+              </p>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPriceTarget(null)}
+                  className="flex-1 min-h-[42px] rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[42px] rounded-xl bg-red-700 text-xs font-bold text-white hover:bg-red-800"
+                >
+                  Simpan Harga Baru
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
     </div>
   );

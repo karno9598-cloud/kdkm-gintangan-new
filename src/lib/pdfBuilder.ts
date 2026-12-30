@@ -664,6 +664,14 @@ export async function buildGoodsReceiptPdfBlob(
   let y = buildHeader(ops, receipt, `BERITA ACARA & DOKUMEN SERAH TERIMA BARANG (${receipt.docType})`);
 
   const totalQty = receipt.items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+  const itemsPriceSum = receipt.items.reduce((sum, item) => {
+    const sub = Number(item.subtotal) || 0;
+    if (sub > 0) return sum + sub;
+    return sum + (Number(item.unitPrice) || 0) * (Number(item.qty) || 0);
+  }, 0);
+  const totalAmount = (Number(receipt.totalAmount) || 0) > 0 ? Number(receipt.totalAmount) : itemsPriceSum;
+  const hasPrice = totalAmount > 0;
+  const fmtRpPdf = (val: number) => `Rp ${Math.round(val).toLocaleString('id-ID')}`;
   const totalPhotos = receipt.handoverPhotos.length + receipt.documentPhotos.length;
 
   // Metadata box
@@ -706,35 +714,60 @@ export async function buildGoodsReceiptPdfBlob(
 
   // Section Title
   drawText(ops, 'DAFTAR BARANG DITERIMA', MARGIN, y + 4, { size: 9.2, bold: true, color: [15, 23, 42] });
-  drawText(ops, `${receipt.items.length} jenis barang | Total ${totalQty} unit`, MARGIN, y + 4, {
-    size: 8,
-    color: [71, 85, 105],
-    align: 'right',
-    maxWidth: contentW,
-  });
+  drawText(
+    ops,
+    `${receipt.items.length} jenis barang | Total ${totalQty} unit${hasPrice ? ` | ${fmtRpPdf(totalAmount)}` : ''}`,
+    MARGIN,
+    y + 4,
+    {
+      size: 8,
+      color: [71, 85, 105],
+      align: 'right',
+      maxWidth: contentW,
+    }
+  );
   y += 12;
 
-  const cols: Array<{ label: string; w: number; align?: 'left' | 'right' | 'center' }> = [
-    { label: 'No', w: 26, align: 'center' },
-    { label: 'Nama Barang', w: 170 },
-    { label: 'Qty', w: 46, align: 'right' },
-    { label: 'Satuan', w: 50 },
-    { label: 'Quality', w: 86 },
-    { label: 'Batch / Exp', w: 72 },
-    { label: 'Catatan', w: contentW - 450 },
-  ];
+  const cols: Array<{ label: string; w: number; align?: 'left' | 'right' | 'center' }> = hasPrice
+    ? [
+        { label: 'No', w: 22, align: 'center' },
+        { label: 'Nama Barang', w: 146 },
+        { label: 'Qty', w: 34, align: 'right' },
+        { label: 'Sat.', w: 38 },
+        { label: 'Harga', w: 62, align: 'right' },
+        { label: 'Subtotal', w: 68, align: 'right' },
+        { label: 'Quality', w: 72 },
+        { label: 'Batch / Catatan', w: contentW - 442 },
+      ]
+    : [
+        { label: 'No', w: 26, align: 'center' },
+        { label: 'Nama Barang', w: 170 },
+        { label: 'Qty', w: 46, align: 'right' },
+        { label: 'Satuan', w: 50 },
+        { label: 'Quality', w: 86 },
+        { label: 'Batch / Exp', w: 72 },
+        { label: 'Catatan', w: contentW - 450 },
+      ];
 
   y = drawTableHeader(ops, y, cols);
 
   const pageBottomLimit = A4_H - MARGIN - 46;
   receipt.items.forEach((item, idx) => {
-    const nameLines = wrapPdfText(item.productName, cols[1].w - 10, 8, true, 3);
-    const noteLines = wrapPdfText(item.note || '-', cols[6].w - 10, 7.5, false, 3);
     const batchText = [item.batch || '', item.expDate ? `Exp ${item.expDate}` : ''].filter(Boolean).join(' ') || '-';
-    const batchLines = wrapPdfText(batchText, cols[5].w - 10, 7.5, false, 2);
-    const qualLines = wrapPdfText(item.quality, cols[4].w - 10, 7.8, true, 2);
+    const nameLines = wrapPdfText(item.productName, cols[1].w - 8, 7.8, true, 3);
+    const qualColIdx = hasPrice ? 6 : 4;
+    const qualLines = wrapPdfText(item.quality, cols[qualColIdx].w - 8, 7.5, true, 2);
+    const combinedNoteText = [batchText !== '-' ? batchText : '', item.note || ''].filter(Boolean).join(' | ') || '-';
+    const noteLines = wrapPdfText(
+      hasPrice ? combinedNoteText : item.note || '-',
+      cols[hasPrice ? 7 : 6].w - 8,
+      7.2,
+      false,
+      3
+    );
+    const batchLines = hasPrice ? [] : wrapPdfText(batchText, cols[5].w - 10, 7.5, false, 2);
     const lineCount = Math.max(nameLines.length, noteLines.length, batchLines.length, qualLines.length, 1);
-    const rowHeight = Math.max(22, lineCount * 11 + 8);
+    const rowHeight = Math.max(22, lineCount * 10.8 + 8);
 
     if (y + rowHeight > pageBottomLimit) {
       pageDrafts.push({ ops, images: [] });
@@ -750,36 +783,59 @@ export async function buildGoodsReceiptPdfBlob(
     });
 
     let cx = MARGIN;
-    drawText(ops, String(idx + 1), cx + 5, y + 14, { size: 7.8, align: 'center', maxWidth: cols[0].w - 10 });
+    drawText(ops, String(idx + 1), cx + 4, y + 14, { size: 7.6, align: 'center', maxWidth: cols[0].w - 8 });
     cx += cols[0].w;
 
     nameLines.forEach((ln, li) => {
-      drawText(ops, ln, cx + 5, y + 13 + li * 10.5, { size: 8, bold: li === 0, color: [15, 23, 42] });
+      drawText(ops, ln, cx + 4, y + 13 + li * 10.5, { size: 7.8, bold: li === 0, color: [15, 23, 42] });
     });
     cx += cols[1].w;
 
-    drawText(ops, String(item.qty), cx + 5, y + 14, { size: 8.5, bold: true, align: 'right', maxWidth: cols[2].w - 10 });
+    drawText(ops, String(item.qty), cx + 4, y + 14, { size: 8.2, bold: true, align: 'right', maxWidth: cols[2].w - 8 });
     cx += cols[2].w;
 
-    drawText(ops, item.unit || 'Pcs', cx + 5, y + 14, { size: 7.8, color: [51, 65, 85] });
+    drawText(ops, item.unit || 'Pcs', cx + 4, y + 14, { size: 7.5, color: [51, 65, 85] });
     cx += cols[3].w;
 
+    if (hasPrice) {
+      const uPrice = Number(item.unitPrice) || 0;
+      const sub = (Number(item.subtotal) || 0) > 0 ? Number(item.subtotal) : uPrice * (Number(item.qty) || 0);
+      drawText(ops, uPrice > 0 ? fmtRpPdf(uPrice) : '-', cx + 4, y + 14, {
+        size: 7.3,
+        color: [51, 65, 85],
+        align: 'right',
+        maxWidth: cols[4].w - 8,
+      });
+      cx += cols[4].w;
+
+      drawText(ops, sub > 0 ? fmtRpPdf(sub) : '-', cx + 4, y + 14, {
+        size: 7.5,
+        bold: true,
+        color: [6, 95, 70],
+        align: 'right',
+        maxWidth: cols[5].w - 8,
+      });
+      cx += cols[5].w;
+    }
+
     qualLines.forEach((ln, li) => {
-      drawText(ops, ln, cx + 5, y + 13 + li * 10.5, {
-        size: 7.8,
+      drawText(ops, ln, cx + 4, y + 13 + li * 10.5, {
+        size: 7.5,
         bold: true,
         color: qualityColor(item.quality),
       });
     });
-    cx += cols[4].w;
+    cx += cols[qualColIdx].w;
 
-    batchLines.forEach((ln, li) => {
-      drawText(ops, ln, cx + 5, y + 13 + li * 10.5, { size: 7.3, color: [71, 85, 105] });
-    });
-    cx += cols[5].w;
+    if (!hasPrice) {
+      batchLines.forEach((ln, li) => {
+        drawText(ops, ln, cx + 5, y + 13 + li * 10.5, { size: 7.3, color: [71, 85, 105] });
+      });
+      cx += cols[5].w;
+    }
 
     noteLines.forEach((ln, li) => {
-      drawText(ops, ln, cx + 5, y + 13 + li * 10.5, { size: 7.4, color: [71, 85, 105] });
+      drawText(ops, ln, cx + 4, y + 13 + li * 10.5, { size: 7.1, color: [71, 85, 105] });
     });
 
     y += rowHeight;
@@ -797,13 +853,13 @@ export async function buildGoodsReceiptPdfBlob(
   drawRect(ops, MARGIN, y, contentW, 28, { fill: [241, 245, 249], stroke: [203, 213, 225] });
   drawText(
     ops,
-    `Total Jenis: ${receipt.items.length} | Total Qty: ${totalQty} | Update Stok Otomatis: ${receipt.stockUpdated ? 'Ya (Barang Baik)' : 'Tidak'}`,
+    `Total Jenis: ${receipt.items.length} | Total Qty: ${totalQty}${hasPrice ? ` | Total Harga: ${fmtRpPdf(totalAmount)}` : ''} | Update Stok: ${receipt.stockUpdated ? 'Ya' : 'Tidak'}`,
     MARGIN + 10,
     y + 17.5,
-    { size: 8.2, bold: true, color: [15, 23, 42] }
+    { size: 8.1, bold: true, color: [15, 23, 42] }
   );
-  drawText(ops, `Total Lampiran: ${totalPhotos} Foto`, MARGIN, y + 17.5, {
-    size: 8,
+  drawText(ops, `Lampiran: ${totalPhotos} Foto`, MARGIN, y + 17.5, {
+    size: 7.9,
     color: [71, 85, 105],
     align: 'right',
     maxWidth: contentW - 10,

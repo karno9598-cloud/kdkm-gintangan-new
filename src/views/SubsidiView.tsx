@@ -1,11 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, Camera, FileImage, RotateCw, ScanText, ShieldCheck } from 'lucide-react';
-import type { Product, SubsidyRecord } from '../types';
+import {
+  CalendarClock,
+  Camera,
+  CheckCircle2,
+  ExternalLink,
+  FileImage,
+  RotateCw,
+  ScanText,
+  Search,
+  ShieldCheck,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import type { Member, Product, SubsidyRecord } from '../types';
 import {
   compressImageFile,
   cropAndOrientDocumentImage,
   formatDateTimeID,
   getWibParts,
+  isSafeHttpUrl,
   maskId,
   safeNum,
   type NormalizedCropBox,
@@ -13,9 +26,24 @@ import {
 import { checkSubsidyQuotaRule, getSubsidyUsageForKK } from '../lib/subsidyRules';
 import { DocumentCameraModal } from '../components/DocumentCameraModal';
 
+interface SavedCitizenProfile {
+  nik: string;
+  kk: string;
+  name: string;
+  address: string;
+  ktpPhoto: string;
+  kkPhoto: string;
+  ktpDriveUrl: string;
+  kkDriveUrl: string;
+  txCount: number;
+  lastDate: string;
+  sourceLabel: string;
+}
+
 interface SubsidiViewProps {
   products: Product[];
   records: SubsidyRecord[];
+  members?: Member[];
   readOnly: boolean;
   isAdmin: boolean;
   onSubmit: (payload: {
@@ -27,6 +55,8 @@ interface SubsidiViewProps {
     qty: number;
     ktpPhoto: string;
     kkPhoto: string;
+    ktpDriveUrl?: string;
+    kkDriveUrl?: string;
     receiptDateISO?: string;
     receiptMonthKey?: string;
   }) => void;
@@ -43,6 +73,7 @@ function getCurrentWibDateTimeLocal(): string {
 export const SubsidiView: React.FC<SubsidiViewProps> = ({
   products,
   records,
+  members = [],
   readOnly,
   isAdmin,
   onSubmit,
@@ -51,7 +82,9 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
   onNotify,
 }) => {
   const subsidyProducts = useMemo(() => products.filter((p) => p.category === 'Subsidi'), [products]);
-  const [itemId, setItemId] = useState(subsidyProducts.find((p) => p.id === 'P002')?.id || subsidyProducts[0]?.id || '');
+  const [itemId, setItemId] = useState(
+    subsidyProducts.find((p) => p.id === 'P002')?.id || subsidyProducts[0]?.id || ''
+  );
   const [qty, setQty] = useState(1);
   const [nik, setNik] = useState('');
   const [kk, setKk] = useState('');
@@ -59,15 +92,184 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
   const [address, setAddress] = useState('');
   const [ktpPhoto, setKtpPhoto] = useState('');
   const [kkPhoto, setKkPhoto] = useState('');
+  const [reusedKtpDriveUrl, setReusedKtpDriveUrl] = useState('');
+  const [reusedKkDriveUrl, setReusedKkDriveUrl] = useState('');
+  const [reusedFromName, setReusedFromName] = useState('');
+  const [showUploadWhenReused, setShowUploadWhenReused] = useState(false);
+
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [showSavedDrawer, setShowSavedDrawer] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+
   const [verified, setVerified] = useState(false);
   const [ocrLoading, setOcrLoading] = useState(false);
-  const [ocrMessage, setOcrMessage] = useState<{ text: string; tone: 'info' | 'ok' | 'warn' } | null>(null);
+  const [ocrMessage, setOcrMessage] = useState<{ text: string; tone: 'info' | 'ok' | 'warn' } | null>(
+    null
+  );
   const [cameraDocType, setCameraDocType] = useState<'KTP' | 'KK' | null>(null);
   const [receiptDateTime, setReceiptDateTime] = useState('');
 
   const cleanKk = kk.replace(/\D/g, '');
   const cleanNik = nik.replace(/\D/g, '');
-  const hasUploadedDocs = Boolean(ktpPhoto || kkPhoto);
+  const hasKtpDoc = Boolean(ktpPhoto || reusedKtpDriveUrl);
+  const hasKkDoc = Boolean(kkPhoto || reusedKkDriveUrl);
+  const hasUploadedDocs = hasKtpDoc || hasKkDoc;
+  const hasCompleteReusedDocs = Boolean(reusedFromName) && hasKtpDoc && hasKkDoc;
+
+  // Build deduplicated directory of returning citizens from SubsidyRecords + Members
+  const savedCitizens = useMemo<SavedCitizenProfile[]>(() => {
+    const byNik = new Map<string, SavedCitizenProfile>();
+
+    for (const r of records) {
+      const rNik = String(r.nik || '').replace(/\D/g, '');
+      const rKk = String(r.kk || '').replace(/\D/g, '');
+      if (rNik.length !== 16) continue;
+      const existing = byNik.get(rNik);
+      const rName = String(r.name || '').trim();
+      const rAddr = String(r.address || '').trim();
+      const rKtpPhoto = String(r.ktpPhoto || '').trim();
+      const rKkPhoto = String(r.kkPhoto || '').trim();
+      const rKtpDrive = String(r.ktpDriveUrl || '').trim();
+      const rKkDrive = String(r.kkDriveUrl || '').trim();
+
+      if (!existing) {
+        byNik.set(rNik, {
+          nik: rNik,
+          kk: rKk.length === 16 ? rKk : '',
+          name: rName || 'Penerima Subsidi',
+          address: rAddr || 'Gintangan, Blimbingsari',
+          ktpPhoto: rKtpPhoto,
+          kkPhoto: rKkPhoto,
+          ktpDriveUrl: rKtpDrive,
+          kkDriveUrl: rKkDrive,
+          txCount: 1,
+          lastDate: r.date,
+          sourceLabel: 'Riwayat Subsidi',
+        });
+      } else {
+        existing.txCount += 1;
+        if (!existing.kk && rKk.length === 16) existing.kk = rKk;
+        if (!existing.ktpPhoto && rKtpPhoto) existing.ktpPhoto = rKtpPhoto;
+        if (!existing.kkPhoto && rKkPhoto) existing.kkPhoto = rKkPhoto;
+        if (!existing.ktpDriveUrl && rKtpDrive) existing.ktpDriveUrl = rKtpDrive;
+        if (!existing.kkDriveUrl && rKkDrive) existing.kkDriveUrl = rKkDrive;
+        if ((!existing.name || existing.name === 'Penerima Subsidi') && rName) existing.name = rName;
+        if ((!existing.address || existing.address === 'Desa Gintangan') && rAddr) existing.address = rAddr;
+      }
+    }
+
+    for (const m of members) {
+      const mNik = String(m.nik || '').replace(/\D/g, '');
+      const mKk = String(m.kk || '').replace(/\D/g, '');
+      if (mNik.length !== 16) continue;
+      const existing = byNik.get(mNik);
+      if (!existing) {
+        byNik.set(mNik, {
+          nik: mNik,
+          kk: mKk.length === 16 ? mKk : '',
+          name: String(m.name || '').trim() || 'Anggota KDKMP',
+          address: String(m.address || '').trim() || 'Gintangan, Blimbingsari',
+          ktpPhoto: '',
+          kkPhoto: '',
+          ktpDriveUrl: '',
+          kkDriveUrl: '',
+          txCount: 0,
+          lastDate: '',
+          sourceLabel: 'Anggota Simpan Pinjam',
+        });
+      } else if (!existing.kk && mKk.length === 16) {
+        existing.kk = mKk;
+      }
+    }
+
+    return Array.from(byNik.values()).sort((a, b) => {
+      const aDocs = (a.ktpPhoto || a.ktpDriveUrl ? 1 : 0) + (a.kkPhoto || a.kkDriveUrl ? 1 : 0);
+      const bDocs = (b.ktpPhoto || b.ktpDriveUrl ? 1 : 0) + (b.kkPhoto || b.kkDriveUrl ? 1 : 0);
+      if (bDocs !== aDocs) return bDocs - aDocs;
+      return (b.lastDate || '').localeCompare(a.lastDate || '');
+    });
+  }, [records, members]);
+
+  const lookupResults = useMemo(() => {
+    const raw = lookupQuery.trim();
+    if (!raw) {
+      return showSavedDrawer ? savedCitizens.slice(0, 8) : [];
+    }
+    const qLower = raw.toLowerCase();
+    const qDigits = raw.replace(/\D/g, '');
+    return savedCitizens
+      .filter((c) => {
+        if (qDigits && (c.nik.includes(qDigits) || c.kk.includes(qDigits))) return true;
+        return (
+          c.name.toLowerCase().includes(qLower) ||
+          c.address.toLowerCase().includes(qLower)
+        );
+      })
+      .slice(0, 8);
+  }, [lookupQuery, showSavedDrawer, savedCitizens]);
+
+  // Auto-detect exact matching saved profile when user types 16-digit NIK
+  const inlineNikMatch = useMemo(() => {
+    if (cleanNik.length !== 16 || reusedFromName) return null;
+    return savedCitizens.find((c) => c.nik === cleanNik) || null;
+  }, [cleanNik, reusedFromName, savedCitizens]);
+
+  const filteredHistory = useMemo(() => {
+    const raw = historySearch.trim();
+    if (!raw) return records;
+    const qLower = raw.toLowerCase();
+    const qDigits = raw.replace(/\D/g, '');
+    return records.filter((r) => {
+      if (
+        qDigits &&
+        (String(r.nik || '').replace(/\D/g, '').includes(qDigits) ||
+          String(r.kk || '').replace(/\D/g, '').includes(qDigits))
+      ) {
+        return true;
+      }
+      return (
+        String(r.name || '').toLowerCase().includes(qLower) ||
+        String(r.address || '').toLowerCase().includes(qLower) ||
+        String(r.itemName || '').toLowerCase().includes(qLower)
+      );
+    });
+  }, [records, historySearch]);
+
+  const applySavedCitizen = (profile: SavedCitizenProfile) => {
+    if (readOnly) return;
+    setNik(profile.nik);
+    if (profile.kk) setKk(profile.kk);
+    setName(profile.name);
+    setAddress(profile.address);
+    setKtpPhoto(profile.ktpPhoto || '');
+    setKkPhoto(profile.kkPhoto || '');
+    setReusedKtpDriveUrl(profile.ktpDriveUrl || '');
+    setReusedKkDriveUrl(profile.kkDriveUrl || '');
+    setReusedFromName(profile.name);
+    setShowUploadWhenReused(false);
+    setLookupQuery('');
+    setShowSavedDrawer(false);
+    setOcrMessage(null);
+    if (isAdmin && !receiptDateTime) {
+      setReceiptDateTime(getCurrentWibDateTimeLocal());
+    }
+    const hasDocs =
+      Boolean(profile.ktpPhoto || profile.ktpDriveUrl) &&
+      Boolean(profile.kkPhoto || profile.kkDriveUrl);
+    onNotify(
+      hasDocs
+        ? `Data & berkas KTP/KK ${profile.name} dimuat otomatis — siap input langsung tanpa upload ulang.`
+        : `Data profil ${profile.name} dimuat otomatis.`,
+      'success'
+    );
+  };
+
+  const clearReusedState = () => {
+    setReusedKtpDriveUrl('');
+    setReusedKkDriveUrl('');
+    setReusedFromName('');
+    setShowUploadWhenReused(false);
+  };
 
   const customReceiptDateIso = useMemo(() => {
     if (!isAdmin || !hasUploadedDocs || !receiptDateTime) return undefined;
@@ -151,8 +353,13 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
     const baseline = { nik, kk, name, address };
 
     try {
-      if (docType === 'KTP') setKtpPhoto(uploadedImg);
-      else setKkPhoto(uploadedImg);
+      if (docType === 'KTP') {
+        setKtpPhoto(uploadedImg);
+        setReusedKtpDriveUrl('');
+      } else {
+        setKkPhoto(uploadedImg);
+        setReusedKkDriveUrl('');
+      }
       if (isAdmin && !receiptDateTime) {
         setReceiptDateTime(getCurrentWibDateTimeLocal());
       }
@@ -262,8 +469,13 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
       maxDim: 1000,
       quality: 0.82,
     });
-    if (docType === 'KTP') setKtpPhoto(rotated.dataUrl);
-    else setKkPhoto(rotated.dataUrl);
+    if (docType === 'KTP') {
+      setKtpPhoto(rotated.dataUrl);
+      setReusedKtpDriveUrl('');
+    } else {
+      setKkPhoto(rotated.dataUrl);
+      setReusedKkDriveUrl('');
+    }
   };
 
   const handleRescanOcr = async (docType: 'KTP' | 'KK') => {
@@ -331,6 +543,8 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
       qty,
       ktpPhoto,
       kkPhoto,
+      ...(reusedKtpDriveUrl ? { ktpDriveUrl: reusedKtpDriveUrl } : {}),
+      ...(reusedKkDriveUrl ? { kkDriveUrl: reusedKkDriveUrl } : {}),
       ...(isAdmin && customReceiptDateIso
         ? {
             receiptDateISO: customReceiptDateIso,
@@ -345,6 +559,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
     setQty(1);
     setKtpPhoto('');
     setKkPhoto('');
+    clearReusedState();
     setReceiptDateTime('');
     setVerified(false);
     setOcrMessage(null);
@@ -368,6 +583,171 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
         </div>
 
         <div className="p-4 sm:p-5 space-y-5">
+          {/* Quick Auto-Search for Returning Recipients */}
+          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="sub-lookup"
+                className="text-xs font-bold text-blue-950 inline-flex items-center gap-1.5"
+              >
+                <Search className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                Cari Data Penerima Terdaftar (NIK / KK / Nama)
+              </label>
+              {savedCitizens.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSavedDrawer((v) => !v)}
+                  className="text-[11px] font-bold text-blue-700 hover:underline"
+                >
+                  {showSavedDrawer
+                    ? 'Tutup Daftar'
+                    : `Lihat ${savedCitizens.length} Data Tersimpan`}
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="sub-lookup"
+                type="text"
+                disabled={readOnly}
+                value={lookupQuery}
+                onChange={(e) => setLookupQuery(e.target.value)}
+                placeholder="Ketik No. KTP (NIK), No. KK, atau Nama pembeli lama..."
+                className="w-full min-h-[40px] rounded-xl border border-blue-200 bg-white pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-600"
+              />
+              {lookupQuery && (
+                <button
+                  type="button"
+                  onClick={() => setLookupQuery('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {(lookupQuery.trim() !== '' || showSavedDrawer) && (
+              <div className="rounded-xl border border-blue-200 bg-white divide-y divide-slate-100 max-h-60 overflow-y-auto clean-scroll">
+                {lookupResults.length === 0 ? (
+                  <p className="px-3 py-3 text-center text-[11px] text-slate-500">
+                    {savedCitizens.length === 0
+                      ? 'Belum ada data KTP/KK penerima tersimpan. Input baru melalui foto OCR atau ketik manual di bawah.'
+                      : 'Tidak ada data penerima yang cocok. Lanjutkan input & upload KTP/KK baru di bawah.'}
+                  </p>
+                ) : (
+                  lookupResults.map((c) => {
+                    const readyKtp = Boolean(c.ktpPhoto || c.ktpDriveUrl);
+                    const readyKk = Boolean(c.kkPhoto || c.kkDriveUrl);
+                    const hasAllDocs = readyKtp && readyKk;
+                    return (
+                      <div
+                        key={c.nik}
+                        className="px-3 py-2.5 flex items-center justify-between gap-2.5 hover:bg-blue-50/40"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900 truncate">{c.name}</p>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                hasAllDocs
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : readyKtp || readyKk
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {hasAllDocs
+                                ? 'KTP & KK Siap'
+                                : readyKtp || readyKk
+                                  ? 'Foto Sebagian'
+                                  : c.sourceLabel}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[11px] text-slate-600 truncate">
+                            NIK {c.nik} {c.kk ? `· KK ${c.kk}` : ''}
+                          </p>
+                          <p className="text-[10px] text-slate-500 truncate">
+                            {c.address}
+                            {c.txCount > 0 ? ` · ${c.txCount}x penyaluran` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={readOnly}
+                          onClick={() => applySavedCitizen(c)}
+                          className="min-h-[34px] inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-blue-800 shrink-0 disabled:opacity-45"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          Pakai Data
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {reusedFromName && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-950 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold inline-flex items-center gap-1.5 text-emerald-900">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                    Memakai Data Terdaftar: {reusedFromName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearReusedState();
+                      setNik('');
+                      setKk('');
+                      setName('');
+                      setAddress('');
+                      setKtpPhoto('');
+                      setKkPhoto('');
+                    }}
+                    className="text-[11px] font-semibold text-slate-600 hover:text-red-700 underline"
+                  >
+                    Reset Form
+                  </button>
+                </div>
+                <p className="text-[11px] text-emerald-900 leading-relaxed">
+                  {hasCompleteReusedDocs
+                    ? 'Data KTP, KK, dan arsip foto sudah terisi otomatis tanpa upload ulang. Pilih jumlah barang lalu klik Salurkan.'
+                    : 'Data identitas sudah terisi otomatis. Lengkapi foto KTP/KK jika belum ada di arsip.'}
+                </p>
+                {(reusedKtpDriveUrl || reusedKkDriveUrl) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {isSafeHttpUrl(reusedKtpDriveUrl) && (
+                      <a
+                        href={reusedKtpDriveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Arsip KTP Drive
+                      </a>
+                    )}
+                    {isSafeHttpUrl(reusedKkDriveUrl) && (
+                      <a
+                        href={reusedKkDriveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Arsip KK Drive
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {quotaPreview && (
             <div
               className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
@@ -407,78 +787,93 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
 
           {/* Step 1: Dokumen & OCR */}
           <div className="space-y-3">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                1. Dokumen &amp; Pembacaan OCR (KTP / KK)
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                Foto langsung atau upload dalam posisi apa pun — sistem otomatis meluruskan, crop, dan mengisi data OCR.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  1. Dokumen &amp; Pembacaan OCR (KTP / KK)
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {hasCompleteReusedDocs && !showUploadWhenReused
+                    ? 'Menggunakan arsip foto KTP & KK yang sudah tersimpan.'
+                    : 'Foto langsung atau upload dalam posisi apa pun — sistem otomatis meluruskan, crop, dan mengisi data OCR.'}
+                </p>
+              </div>
+              {hasCompleteReusedDocs && (
+                <button
+                  type="button"
+                  onClick={() => setShowUploadWhenReused((v) => !v)}
+                  className="text-[11px] font-semibold text-blue-700 hover:underline shrink-0"
+                >
+                  {showUploadWhenReused ? 'Sembunyikan Upload' : 'Ganti Foto Baru'}
+                </button>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* KTP capture & upload */}
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-slate-700">Dokumen KTP (OCR)</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={readOnly || ocrLoading}
-                    onClick={() => setCameraDocType('KTP')}
-                    className="min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 transition-colors"
-                  >
-                    <Camera className="w-3.5 h-3.5 shrink-0" />
-                    <span>Kamera KTP</span>
-                  </button>
-                  <label
-                    className={`min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors ${
-                      readOnly || ocrLoading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
-                    }`}
-                  >
-                    <FileImage className="w-3.5 h-3.5 shrink-0" />
-                    <span>{ocrLoading ? 'Proses...' : 'Upload'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
+            {(!hasCompleteReusedDocs || showUploadWhenReused) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* KTP capture & upload */}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-700">Dokumen KTP (OCR)</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
                       disabled={readOnly || ocrLoading}
-                      onChange={(e) => handlePhotoUpload(e, 'KTP')}
-                    />
-                  </label>
+                      onClick={() => setCameraDocType('KTP')}
+                      className="min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 transition-colors"
+                    >
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span>Kamera KTP</span>
+                    </button>
+                    <label
+                      className={`min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors ${
+                        readOnly || ocrLoading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                      }`}
+                    >
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                      <span>{ocrLoading ? 'Proses...' : 'Upload'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={readOnly || ocrLoading}
+                        onChange={(e) => handlePhotoUpload(e, 'KTP')}
+                      />
+                    </label>
+                  </div>
                 </div>
-              </div>
 
-              {/* KK capture & upload */}
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-slate-700">Dokumen KK (OCR)</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={readOnly || ocrLoading}
-                    onClick={() => setCameraDocType('KK')}
-                    className="min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 transition-colors"
-                  >
-                    <Camera className="w-3.5 h-3.5 shrink-0" />
-                    <span>Kamera KK</span>
-                  </button>
-                  <label
-                    className={`min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors ${
-                      readOnly || ocrLoading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
-                    }`}
-                  >
-                    <FileImage className="w-3.5 h-3.5 shrink-0" />
-                    <span>{ocrLoading ? 'Proses...' : 'Upload'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
+                {/* KK capture & upload */}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-700">Dokumen KK (OCR)</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
                       disabled={readOnly || ocrLoading}
-                      onChange={(e) => handlePhotoUpload(e, 'KK')}
-                    />
-                  </label>
+                      onClick={() => setCameraDocType('KK')}
+                      className="min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 transition-colors"
+                    >
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span>Kamera KK</span>
+                    </button>
+                    <label
+                      className={`min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors ${
+                        readOnly || ocrLoading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                      }`}
+                    >
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                      <span>{ocrLoading ? 'Proses...' : 'Upload'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={readOnly || ocrLoading}
+                        onChange={(e) => handlePhotoUpload(e, 'KK')}
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {(ktpPhoto || kkPhoto) && (
               <div className="grid grid-cols-2 gap-3 pt-1">
@@ -550,7 +945,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
 
           {/* Step 2: Data Penerima & Kuota */}
           <div className="pt-4 border-t border-slate-100 space-y-3">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            <p className="text-xs font-bold text-slate-800">
               2. Data Penerima &amp; Kuota
             </p>
 
@@ -631,6 +1026,21 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
               </div>
             </div>
 
+            {inlineNikMatch && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-blue-950">
+                  NIK ditemukan atas nama <strong>{inlineNikMatch.name}</strong>.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => applySavedCitizen(inlineNikMatch)}
+                  className="rounded-lg bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-800"
+                >
+                  Isi Otomatis &amp; Pakai Foto Tersimpan
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="sub-name" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -689,7 +1099,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
                   className="w-full min-h-[42px] rounded-xl border border-amber-300 bg-white px-3 text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-200 focus:border-amber-600"
                 />
                 <p className="text-[11px] text-amber-800">
-                  Khusus Admin: ubah tanggal/jam penerimaan bila diperlukan setelah foto KTP/KK diunggah.
+                  Khusus Admin: ubah tanggal/jam penerimaan bila diperlukan.
                 </p>
               </div>
             )}
@@ -707,7 +1117,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
               />
               <span className="inline-flex items-center gap-1.5 leading-relaxed">
                 <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                Saya telah memverifikasi kesesuaian KTP &amp; KK fisik (data disimpan ter-masker).
+                Saya telah memverifikasi kesesuaian KTP &amp; KK fisik dengan data penerima.
               </span>
             </label>
 
@@ -723,36 +1133,115 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
       </form>
 
       <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3.5 sm:px-5 border-b border-slate-100 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">Riwayat Penyaluran</h3>
-          <span className="text-xs text-slate-500 tabular-nums">{records.length} catatan</span>
+        <div className="px-4 py-3.5 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Riwayat Penyaluran</h3>
+            <span className="text-xs text-slate-500 tabular-nums">{filteredHistory.length} catatan</span>
+          </div>
+          <input
+            type="text"
+            value={historySearch}
+            onChange={(e) => setHistorySearch(e.target.value)}
+            placeholder="Filter NIK / KK / Nama..."
+            aria-label="Filter riwayat penyaluran subsidi"
+            className="min-h-[36px] w-full sm:w-52 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs focus:bg-white"
+          />
         </div>
-        <div className="divide-y divide-slate-100 max-h-[680px] overflow-y-auto clean-scroll">
-          {records.length === 0 ? (
-            <p className="p-6 text-center text-xs text-slate-500">Belum ada penyaluran subsidi.</p>
+        <div className="divide-y divide-slate-100 max-h-[720px] overflow-y-auto clean-scroll">
+          {filteredHistory.length === 0 ? (
+            <p className="p-6 text-center text-xs text-slate-500">
+              {records.length === 0
+                ? 'Belum ada penyaluran subsidi.'
+                : 'Tidak ada riwayat yang cocok dengan pencarian.'}
+            </p>
           ) : (
-            records.map((r) => (
-              <div key={r.id} className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3 hover:bg-slate-50/50 transition-colors">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 truncate">
-                    {r.name}{' '}
-                    <span className="font-semibold text-red-700">
-                      · {r.itemName} x{r.qty}
-                    </span>
-                  </p>
-                  <p className="mt-0.5 font-mono text-[11px] text-slate-500 truncate">
-                    NIK {maskId(r.nik)} · KK {maskId(r.kk)} · {formatDateTimeID(r.date)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onPrintReceipt(r)}
-                  className="min-h-[34px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
+            filteredHistory.map((r) => {
+              const rNik = String(r.nik || '').replace(/\D/g, '');
+              const rKk = String(r.kk || '').replace(/\D/g, '');
+              const canReuse = rNik.length === 16;
+              return (
+                <div
+                  key={r.id}
+                  className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3 hover:bg-slate-50/50 transition-colors"
                 >
-                  Struk
-                </button>
-              </div>
-            ))
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {r.name}{' '}
+                      <span className="font-semibold text-red-700">
+                        · {r.itemName} x{r.qty}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-slate-500 truncate">
+                      NIK {maskId(r.nik)} · KK {maskId(r.kk)} · {formatDateTimeID(r.date)}
+                    </p>
+                    {(r.ktpDriveUrl || r.kkDriveUrl) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] font-semibold">
+                        {isSafeHttpUrl(r.ktpDriveUrl) && (
+                          <a
+                            href={r.ktpDriveUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-700 hover:underline inline-flex items-center gap-0.5"
+                          >
+                            <ExternalLink className="w-2.5 h-2.5" />
+                            KTP Drive
+                          </a>
+                        )}
+                        {isSafeHttpUrl(r.kkDriveUrl) && (
+                          <a
+                            href={r.kkDriveUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-700 hover:underline inline-flex items-center gap-0.5"
+                          >
+                            <ExternalLink className="w-2.5 h-2.5" />
+                            KK Drive
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canReuse && !readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const matched = savedCitizens.find((c) => c.nik === rNik);
+                          if (matched) {
+                            applySavedCitizen(matched);
+                          } else {
+                            applySavedCitizen({
+                              nik: rNik,
+                              kk: rKk.length === 16 ? rKk : '',
+                              name: r.name,
+                              address: r.address || 'Gintangan, Blimbingsari',
+                              ktpPhoto: r.ktpPhoto || '',
+                              kkPhoto: r.kkPhoto || '',
+                              ktpDriveUrl: r.ktpDriveUrl || '',
+                              kkDriveUrl: r.kkDriveUrl || '',
+                              txCount: 1,
+                              lastDate: r.date,
+                              sourceLabel: 'Riwayat Subsidi',
+                            });
+                          }
+                        }}
+                        className="min-h-[34px] rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+                        title={`Pakai ulang data KTP & KK ${r.name}`}
+                      >
+                        Pakai Data
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onPrintReceipt(r)}
+                      className="min-h-[34px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Struk
+                    </button>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

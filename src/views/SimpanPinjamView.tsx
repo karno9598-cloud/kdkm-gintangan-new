@@ -141,10 +141,10 @@ export const SimpanPinjamView: React.FC<SimpanPinjamViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+        <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
           <div className="overflow-x-auto clean-scroll">
             <table className="w-full min-w-[640px] text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+              <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="px-4 py-3 sm:px-5 font-semibold">ID &amp; Anggota</th>
                   <th className="px-4 py-3 font-semibold">Keperluan</th>
@@ -180,11 +180,10 @@ export const SimpanPinjamView: React.FC<SimpanPinjamViewProps> = ({
                         </td>
                         <td className="px-4 py-3 text-center">
                           <span
-                            className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                            className={`text-xs font-semibold ${
                               sisa === 0 ? 'text-emerald-700' : 'text-amber-700'
                             }`}
                           >
-                            <span className={`w-1.5 h-1.5 rounded-full ${sisa === 0 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                             {sisa === 0 ? 'Lunas' : 'Aktif'}
                           </span>
                         </td>

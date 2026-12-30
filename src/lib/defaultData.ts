@@ -1,9 +1,8 @@
 import type { AppState } from '../types';
+import { DEFAULT_WA_CC_TAGS } from './whatsappReport';
 import { normalizeScheduleShift } from './schedule';
 
 export function createDefaultState(): AppState {
-  const nowIso = new Date().toISOString();
-  const monthKey = nowIso.slice(0, 7);
   return {
     cashBooks: {
       retail: 1250000,
@@ -119,151 +118,35 @@ export function createDefaultState(): AppState {
         syncStatus: 'synced',
       },
     ],
-    loans: [
-      {
-        id: 'L001',
-        memberId: 'M002',
-        amount: 3000000,
-        paidAmount: 1200000,
-        tenor: 10,
-        status: 'Aktif',
-        purpose: 'Modal usaha anyaman bambu',
-        createdAt: nowIso,
-        syncStatus: 'synced',
-      },
-    ],
-    transactions: [
-      {
-        id: 'TRX-20261221-A1',
-        date: nowIso,
-        items: [{ id: 'P003', name: 'Minyakita 1 Liter', qty: 2, price: 16500 }],
-        total: 33000,
-        paid: 50000,
-        change: 17000,
-        method: 'Tunai',
-        cashier: 'Rina Wulandari',
-        syncStatus: 'synced',
-      },
-    ],
-    subsidyRecords: [
-      {
-        id: 'SUB-20261221-01',
-        date: nowIso,
-        monthKey,
-        nik: '3510081205750001',
-        kk: '3510081205050011',
-        name: 'H. Ahmad Suryanto',
-        address: 'Dusun Krajan RT 02 RW 01',
-        itemId: 'P002',
-        itemName: 'LPG 3kg (Melon)',
-        qty: 1,
-        total: 18000,
-        ktpPhoto: '',
-        kkPhoto: '',
-        verifiedBy: 'admin',
-        syncStatus: 'synced',
-      },
-    ],
+    loans: [],
+    transactions: [],
+    subsidyRecords: [],
     employees: [
       {
-        id: 'E001',
-        name: 'Rina Wulandari',
-        role: 'Kasir',
-        workDays: [2, 3, 4, 5, 6],
-        defaultShift: 'Shift Pagi',
-        dateOverrides: {},
-        active: true,
-        syncStatus: 'synced',
-      },
-      {
-        id: 'E002',
-        name: 'Dewi Lestari',
-        role: 'Assistant Manager',
-        workDays: [0, 1, 4, 5, 6],
-        defaultShift: 'Shift Pagi',
-        dateOverrides: {},
-        active: true,
-        syncStatus: 'synced',
-      },
-      {
-        id: 'E003',
-        name: 'Hendro Pratama',
-        role: 'Driver',
-        workDays: [0, 1, 2, 3, 6],
-        defaultShift: 'Shift Pagi',
-        dateOverrides: {},
-        active: true,
-        syncStatus: 'synced',
-      },
-      {
-        id: 'E004',
-        name: 'Bambang Supriyanto',
-        role: 'Assistant Manager',
-        workDays: [2, 3, 4, 5, 6],
-        defaultShift: 'Shift Siang',
-        dateOverrides: {},
-        active: true,
-        syncStatus: 'synced',
-      },
-      {
-        id: 'E005',
-        name: 'Agus Setiawan',
-        role: 'Pramuniaga',
-        workDays: [0, 1, 4, 5, 6],
-        defaultShift: 'Shift Siang',
-        dateOverrides: {},
-        active: true,
-        syncStatus: 'synced',
-      },
-      {
-        id: 'E006',
-        name: 'Siti Nurhaliza',
-        role: 'Pramuniaga',
-        workDays: [0, 1, 2, 3, 6],
-        defaultShift: 'Shift Siang',
-        dateOverrides: {},
-        active: true,
-        syncStatus: 'synced',
-      },
-      {
-        id: 'E007',
-        name: 'Ahmad Fauzi',
+        id: 'EMP-MGR-01',
+        name: 'Moh. Ghozainul Ilmi',
         role: 'Manager',
         workDays: [1, 2, 3, 4, 5],
         defaultShift: 'Shift Pagi',
+        tanggalMulaiKerja: '2026-12-29',
         dateOverrides: {},
         active: true,
-        syncStatus: 'synced',
+        syncStatus: 'pending',
       },
-    ],
-    attendance: [
       {
-        id: 'ATT-001',
-        employeeId: 'E001',
-        employeeName: 'Rina Wulandari',
-        status: 'Hadir',
-        timestampISO: nowIso,
-        timestampText: '21/12/2026 07:45 WIB',
-        location: 'KDKMP Gintangan Blimbingsari, Banyuwangi',
-        lat: -8.338872,
-        lng: 114.307032,
-        photo: '',
-        syncStatus: 'synced',
+        id: 'EMP-ASM-01',
+        name: 'Rizki Ayu Faiqotul Himma',
+        role: 'Assistant Manager',
+        workDays: [1, 2, 3, 6, 0],
+        defaultShift: 'Shift Siang',
+        tanggalMulaiKerja: '2026-11-16',
+        dateOverrides: {},
+        active: true,
+        syncStatus: 'pending',
       },
     ],
-    stockLogs: [
-      {
-        id: 'LOG-001',
-        date: nowIso,
-        productId: 'P001',
-        productName: 'Beras SPHP 5kg',
-        type: 'Masuk',
-        qty: 20,
-        note: 'Droping Bulog Banyuwangi',
-        batch: 'LOT-BRS-2612',
-        syncStatus: 'synced',
-      },
-    ],
+    attendance: [],
+    stockLogs: [],
     goodsReceipts: [],
     sarpras: [
       {
@@ -329,28 +212,7 @@ export function createDefaultState(): AppState {
         syncStatus: 'synced',
       },
     ],
-    vehicleLogs: [
-      {
-        id: 'VLOG-001',
-        vehicleId: 'VEH001',
-        vehicleName: 'Pick Up Operasional L300',
-        nopol: 'P 8421 VI',
-        date: nowIso,
-        type: 'BBM',
-        driverName: 'Hendro Pratama',
-        odometerKm: 42150,
-        prevOdometerKm: 41890,
-        fuelType: 'Solar / Bio Solar',
-        liters: 25,
-        cost: 170000,
-        efficiencyKmPerLiter: 10.4,
-        workshop: 'SPBU Rogojampi',
-        rute: 'Droping Gudang Bulog - KDKMP Gintangan',
-        note: 'Pengisian penuh sebelum distribusi pagi',
-        photo: '',
-        syncStatus: 'synced',
-      },
-    ],
+    vehicleLogs: [],
     activeShift: null,
     shiftSettings: {
       googleFormUrl: '',
@@ -358,33 +220,16 @@ export function createDefaultState(): AppState {
       transferApnFormUrl: '',
       gudangSoFormUrl: '',
       gudangPoFormUrl: '',
+      waManagerName: '',
+      waCcTags: DEFAULT_WA_CC_TAGS,
+      waBranchLabel: '',
+      waBranchSlug: '',
     },
     shifts: [],
     activeLogin: null,
     loginLogs: [],
-    cashLogs: [
-      {
-        id: 'CSH-001',
-        date: nowIso,
-        book: 'retail',
-        type: 'Masuk',
-        amount: 33000,
-        refId: 'TRX-20261221-A1',
-        note: 'Penjualan POS',
-        syncStatus: 'synced',
-      },
-    ],
-    auditLogs: [
-      {
-        id: 'AUD-001',
-        date: nowIso,
-        role: 'admin',
-        action: 'Inisialisasi Sistem',
-        refId: 'SYSTEM',
-        detail: 'Sistem KDKMP Gintangan Blimbingsari, Banyuwangi siap digunakan',
-        syncStatus: 'synced',
-      },
-    ],
+    cashLogs: [],
+    auditLogs: [],
     reportArchives: [],
     adminRequests: [],
   };
@@ -405,20 +250,17 @@ export function normalizeState(raw: unknown): AppState {
         : base.cashBooks,
     products: Array.isArray(r.products) && r.products.length > 0 ? r.products : base.products,
     members: Array.isArray(r.members) && r.members.length > 0 ? r.members : base.members,
-    loans: Array.isArray(r.loans) ? r.loans : base.loans,
+    loans: Array.isArray(r.loans) ? r.loans : [],
     transactions: Array.isArray(r.transactions) ? r.transactions : [],
     subsidyRecords: Array.isArray(r.subsidyRecords) ? r.subsidyRecords : [],
     employees: (() => {
       const rawEmps = Array.isArray(r.employees) && r.employees.length > 0 ? r.employees : null;
-      const isLegacy3Seed =
-        rawEmps &&
-        rawEmps.length === 3 &&
-        rawEmps[0]?.id === 'E001' &&
-        rawEmps[1]?.id === 'E002' &&
-        rawEmps[2]?.id === 'E003' &&
-        rawEmps[1]?.name === 'Agus Setiawan' &&
-        rawEmps[1]?.role === 'Pramuniaga';
-      const sourceEmps = !rawEmps || isLegacy3Seed ? base.employees : rawEmps;
+      const legacyIds = new Set(['E001', 'E002', 'E003', 'E004', 'E005', 'E006', 'E007']);
+      const isLegacySeed =
+        rawEmps !== null &&
+        rawEmps.length > 0 &&
+        rawEmps.every((emp) => legacyIds.has(emp?.id || ''));
+      const sourceEmps = !rawEmps || isLegacySeed ? base.employees : rawEmps;
       return sourceEmps.map((emp) => {
         const normalizedShift = normalizeScheduleShift(
           typeof emp.defaultShift === 'string' ? emp.defaultShift : ''
@@ -440,7 +282,7 @@ export function normalizeState(raw: unknown): AppState {
     goodsReceipts: Array.isArray(r.goodsReceipts) ? r.goodsReceipts : [],
     sarpras: Array.isArray(r.sarpras) ? r.sarpras : [],
     vehicles: Array.isArray(r.vehicles) && r.vehicles.length > 0 ? r.vehicles : base.vehicles,
-    vehicleLogs: Array.isArray(r.vehicleLogs) ? r.vehicleLogs : base.vehicleLogs,
+    vehicleLogs: Array.isArray(r.vehicleLogs) ? r.vehicleLogs : [],
     activeShift: r.activeShift && typeof r.activeShift === 'object' ? r.activeShift : null,
     shiftSettings:
       r.shiftSettings && typeof r.shiftSettings === 'object'
@@ -463,6 +305,22 @@ export function normalizeState(raw: unknown): AppState {
               typeof r.shiftSettings.gudangPoFormUrl === 'string'
                 ? r.shiftSettings.gudangPoFormUrl
                 : '',
+            waManagerName:
+              typeof r.shiftSettings.waManagerName === 'string'
+                ? r.shiftSettings.waManagerName
+                : '',
+            waCcTags:
+              typeof r.shiftSettings.waCcTags === 'string'
+                ? r.shiftSettings.waCcTags
+                : DEFAULT_WA_CC_TAGS,
+            waBranchLabel:
+              typeof r.shiftSettings.waBranchLabel === 'string'
+                ? r.shiftSettings.waBranchLabel
+                : '',
+            waBranchSlug:
+              typeof r.shiftSettings.waBranchSlug === 'string'
+                ? r.shiftSettings.waBranchSlug
+                : '',
           }
         : {
             googleFormUrl: '',
@@ -470,6 +328,10 @@ export function normalizeState(raw: unknown): AppState {
             transferApnFormUrl: '',
             gudangSoFormUrl: '',
             gudangPoFormUrl: '',
+            waManagerName: '',
+            waCcTags: DEFAULT_WA_CC_TAGS,
+            waBranchLabel: '',
+            waBranchSlug: '',
           },
     shifts: Array.isArray(r.shifts) ? r.shifts : [],
     activeLogin: r.activeLogin && typeof r.activeLogin === 'object' ? r.activeLogin : null,

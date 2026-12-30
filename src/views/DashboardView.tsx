@@ -257,15 +257,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const quickShortcuts = shortcutCandidates.filter((item) => tabSet.has(item.id));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {!isAdmin && quickShortcuts.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <section className="rounded-2xl border border-slate-200/90 bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-semibold text-slate-900">
               Akses Cepat {positionLabel || 'Petugas'}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Menu disederhanakan khusus sesuai tugas dan wewenang posisi Anda.
+              Menu disiapkan khusus sesuai tugas dan wewenang posisi Anda.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -274,10 +274,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
-                className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-800 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 hover:border-slate-300 transition-colors whitespace-nowrap"
               >
                 {item.label}
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
             ))}
           </div>
@@ -286,14 +286,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Status Shift & Quick Open/Close Shift Menus */}
       {canShift && (
-      <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div
-          className={`px-4 py-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-3.5 border-b ${
-            activeShift
-              ? 'border-emerald-100 bg-emerald-50/55'
-              : 'border-amber-100 bg-amber-50/60'
-          }`}
-        >
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+        <div className="px-5 py-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100">
           <div className="flex items-start gap-3.5 min-w-0">
             {activeShift?.selfiePhoto ? (
               <button
@@ -304,7 +298,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     `OpenShift_${activeShift.openedBy}`
                   )
                 }
-                className="w-12 h-12 rounded-xl overflow-hidden border border-emerald-300 bg-white shrink-0 hover:opacity-90 transition-opacity"
+                className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 bg-white shrink-0 hover:opacity-90 transition-opacity"
                 title="Lihat foto selfie Open Shift"
               >
                 <img
@@ -318,43 +312,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 href={activeShift.selfieDriveUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-12 h-12 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 text-[11px] font-bold flex items-center justify-center shrink-0 text-center leading-tight hover:bg-blue-100"
+                className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 text-blue-700 text-xs font-semibold flex items-center justify-center shrink-0 text-center leading-tight hover:bg-slate-100"
               >
                 Drive
               </a>
             ) : (
               <div
-                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                  activeShift ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white'
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                  activeShift
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-amber-200 bg-amber-50 text-amber-700'
                 }`}
               >
                 {activeShift ? <PlayCircle className="w-5 h-5" /> : <StopCircle className="w-5 h-5" />}
               </div>
             )}
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    activeShift ? 'bg-emerald-600' : 'bg-amber-500'
-                  }`}
-                />
-                <p
-                  className={`text-xs font-extrabold tracking-wide uppercase ${
-                    activeShift ? 'text-emerald-800' : 'text-amber-900'
-                  }`}
-                >
-                  {activeShift ? 'Shift Sedang Aktif (Open)' : 'Belum Ada Shift Dibuka'}
-                </p>
-              </div>
+              <p
+                className={`text-xs font-semibold ${
+                  activeShift ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {activeShift ? 'Shift Sedang Aktif (Open)' : 'Belum Ada Shift Dibuka'}
+              </p>
               {activeShift ? (
-                <p className="text-xs sm:text-[13px] text-slate-700 mt-1 leading-relaxed">
+                <p className="text-xs sm:text-[13px] text-slate-600 mt-0.5 leading-relaxed">
                   Dibuka oleh <strong className="text-slate-900">{activeShift.openedBy}</strong> ·{' '}
                   {formatDateTimeID(activeShift.openedAt)} · Modal awal{' '}
                   <strong className="text-slate-900 tabular-nums">{formatRp(activeShift.modalAwal)}</strong>
                 </p>
               ) : (
-                <p className="text-xs sm:text-[13px] text-slate-700 mt-1 leading-relaxed">
-                  Pilih menu <strong>Open Shift</strong> untuk memasukkan modal awal kas laci dan catatan pembukaan.
+                <p className="text-xs sm:text-[13px] text-slate-600 mt-0.5 leading-relaxed">
+                  Pilih <strong className="text-slate-800">Open Shift</strong> untuk memasukkan modal awal kas laci dan catatan pembukaan.
                 </p>
               )}
             </div>
@@ -364,7 +353,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('open-shift')}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap"
+              className={`inline-flex items-center gap-1.5 min-h-[40px] rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                !activeShift
+                  ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
               <PlayCircle className="w-4 h-4" />
               Open Shift
@@ -372,7 +365,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('close-shift')}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-red-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-800 transition-colors whitespace-nowrap"
+              className={`inline-flex items-center gap-1.5 min-h-[40px] rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                activeShift
+                  ? 'bg-red-800 text-white hover:bg-red-900'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
               <StopCircle className="w-4 h-4" />
               Close Shift
@@ -380,14 +377,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100">
-          <div className="px-4 py-3.5 sm:px-5 text-xs space-y-1">
-            <p className="font-bold text-emerald-900 inline-flex items-center gap-1.5">
-              <StickyNote className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100 bg-slate-50/40">
+          <div className="px-5 py-3.5 sm:px-6 text-xs space-y-1">
+            <p className="font-semibold text-slate-800 inline-flex items-center gap-1.5">
+              <StickyNote className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               Catatan Penting Open Shift
             </p>
             {openShiftNote ? (
-              <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">{openShiftNote}</p>
+              <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">{openShiftNote}</p>
             ) : (
               <p className="text-slate-400">
                 {activeShift
@@ -397,17 +394,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
 
-          <div className="px-4 py-3.5 sm:px-5 text-xs space-y-1">
-            <p className="font-bold text-amber-900 inline-flex items-center gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <div className="px-5 py-3.5 sm:px-6 text-xs space-y-1">
+            <p className="font-semibold text-slate-800 inline-flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               Catatan Penting Close Shift Terakhir
             </p>
             {lastCloseWithNote ? (
               <>
-                <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
                   {lastCloseWithNote.catatanPenting}
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   Oleh <strong className="text-slate-700">{lastCloseWithNote.cashier}</strong> ·{' '}
                   {formatDateTimeID(lastCloseWithNote.date)}
                 </p>
@@ -422,12 +419,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Ringkasan KPI Utama */}
       {stats.length > 0 && (
-      <section className={`grid grid-cols-2 ${stats.length >= 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-3.5`}>
+      <section className={`grid grid-cols-2 ${stats.length >= 4 ? 'lg:grid-cols-4' : stats.length >= 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4`}>
         {stats.map((st) => {
+          const isAlert = st.tone.includes('amber') || st.tone.includes('red');
           const inner = (
             <>
               <p className="text-xs font-medium text-slate-500">{st.label}</p>
-              <p className={`mt-1.5 text-lg sm:text-2xl font-bold tabular-nums tracking-tight ${st.tone}`}>
+              <p
+                className={`mt-2 text-lg sm:text-xl font-bold tabular-nums tracking-tight ${
+                  isAlert ? st.tone : 'text-slate-900'
+                }`}
+              >
                 {st.value}
               </p>
               <p className="mt-1 text-xs text-slate-500 tabular-nums truncate">{st.hint}</p>
@@ -439,14 +441,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 key={st.label}
                 type="button"
                 onClick={st.onClick}
-                className="text-left rounded-2xl border border-slate-200 bg-white p-4 hover:border-slate-300 hover:bg-slate-50/60 transition-colors"
+                className="text-left rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 hover:border-slate-300 hover:bg-slate-50/40 transition-colors"
               >
                 {inner}
               </button>
             );
           }
           return (
-            <div key={st.label} className="rounded-2xl border border-slate-200 bg-white p-4">
+            <div key={st.label} className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5">
               {inner}
             </div>
           );
@@ -456,26 +458,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Jadwal Karyawan Hari Ini (Masuk / Off Tersinkron Otomatis) */}
       {todayScheduleRoster.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="px-4 py-3 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+          <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <CalendarClock className="w-4 h-4 text-red-700 shrink-0" />
-              <h3 className="text-sm font-bold text-slate-900 truncate">
-                Jadwal Karyawan Hari Ini (Masuk / Off)
+              <CalendarClock className="w-4 h-4 text-slate-500 shrink-0" />
+              <h3 className="text-sm font-semibold text-slate-900 truncate">
+                Jadwal Karyawan Hari Ini
               </h3>
-              <span className="text-xs font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+              <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
                 · {scheduledMasukList.length} Masuk · {scheduledOffList.length} Off
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="hidden sm:inline text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="hidden sm:inline text-xs text-slate-500">
                 {formatFullDateId(todayWibKey)}
               </span>
               {onOpenRequests && (isAdmin ? pendingAdminRequestsCount > 0 : true) && (
                 <button
                   type="button"
                   onClick={onOpenRequests}
-                  className={`inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${
                     pendingAdminRequestsCount > 0
                       ? 'text-amber-700 hover:text-amber-800'
                       : 'text-slate-600 hover:text-slate-900'
@@ -489,7 +491,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => (onOpenSchedule ? onOpenSchedule() : onNavigate('absensi'))}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:text-red-800 whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-red-800 hover:text-red-900 whitespace-nowrap"
               >
                 {isAdmin ? 'Atur Jadwal' : 'Lihat Jadwal'}
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -498,14 +500,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100">
-            <div className="p-4 sm:px-5 space-y-2.5">
-              <p className="text-xs font-bold text-emerald-800 uppercase tracking-wide">
-                Jadwal Masuk ({scheduledMasukList.length})
-              </p>
+            <div>
+              <div className="px-5 py-2.5 bg-slate-50/70 border-b border-slate-100">
+                <p className="text-xs font-semibold text-slate-700">
+                  Jadwal Masuk ({scheduledMasukList.length})
+                </p>
+              </div>
               {scheduledMasukList.length === 0 ? (
-                <p className="text-xs text-slate-400">Tidak ada karyawan dijadwalkan masuk hari ini.</p>
+                <p className="p-5 text-xs text-slate-400">Tidak ada karyawan dijadwalkan masuk hari ini.</p>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-slate-100">
                   {scheduledMasukList.map((item) => {
                     const isPresent =
                       item.presence === 'masuk_hadir' || item.presence === 'masuk_pulang';
@@ -513,33 +517,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     return (
                       <div
                         key={item.employee.id}
-                        className="flex items-center justify-between gap-2 text-xs rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2"
+                        className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
                       >
                         <div className="min-w-0">
-                          <p className="font-bold text-slate-900 truncate">
+                          <p className="font-semibold text-slate-900 truncate">
                             {item.employee.name}{' '}
                             <span className="font-normal text-slate-500">· {item.employee.role}</span>
                           </p>
-                          <p className="text-[11px] text-slate-500 truncate tabular-nums">
+                          <p className="text-xs text-slate-500 truncate tabular-nums mt-0.5">
                             {rule.shortLabel} WIB
                             {isAdmin && item.lastTimestampText ? ` · ${item.lastTimestampText}` : ''}
                           </p>
                         </div>
                         {isAdmin ? (
                           <span
-                            className={`inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0 ${
+                            className={`text-xs font-semibold shrink-0 ${
                               isPresent
                                 ? 'text-emerald-700'
                                 : item.presence === 'izin_sakit'
                                   ? 'text-amber-700'
-                                  : 'text-amber-800'
+                                  : 'text-slate-500'
                             }`}
                           >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                isPresent ? 'bg-emerald-600' : 'bg-amber-500'
-                              }`}
-                            />
                             {item.presence === 'masuk_pulang'
                               ? 'Pulang'
                               : isPresent
@@ -549,8 +548,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   : 'Belum Absen'}
                           </span>
                         ) : (
-                          <span className="text-[11px] font-semibold text-emerald-700 shrink-0 tabular-nums">
-                            Jadwal Masuk
+                          <span className="text-xs font-medium text-emerald-700 shrink-0 tabular-nums">
+                            Masuk
                           </span>
                         )}
                       </div>
@@ -560,25 +559,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </div>
 
-            <div className="p-4 sm:px-5 space-y-2.5">
-              <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">
-                Off / Libur ({scheduledOffList.length})
-              </p>
+            <div>
+              <div className="px-5 py-2.5 bg-slate-50/70 border-b border-slate-100">
+                <p className="text-xs font-semibold text-slate-600">
+                  Off / Libur ({scheduledOffList.length})
+                </p>
+              </div>
               {scheduledOffList.length === 0 ? (
-                <p className="text-xs text-slate-400">Semua karyawan masuk pada hari ini.</p>
+                <p className="p-5 text-xs text-slate-400">Semua karyawan masuk pada hari ini.</p>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-slate-100">
                   {scheduledOffList.map((item) => (
                     <div
                       key={item.employee.id}
-                      className="flex items-center justify-between gap-2 text-xs rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2"
+                      className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
                     >
                       <div className="min-w-0">
-                        <p className="font-bold text-slate-900 truncate">
+                        <p className="font-semibold text-slate-900 truncate">
                           {item.employee.name}{' '}
                           <span className="font-normal text-slate-500">· {item.employee.role}</span>
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-xs text-slate-500 truncate mt-0.5">
                           {item.schedule.note ||
                             (item.schedule.source === 'override'
                               ? 'Libur khusus'
@@ -586,7 +587,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </p>
                       </div>
                       <span
-                        className={`text-[11px] font-bold shrink-0 ${
+                        className={`text-xs font-medium shrink-0 ${
                           isAdmin && item.presence === 'masuk_luar_jadwal'
                             ? 'text-blue-700'
                             : 'text-slate-500'
@@ -607,11 +608,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Pusat Laporan & Sinkronisasi (Khusus Admin) */}
       {isAdmin && (
-      <section className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
+      <section className="rounded-2xl border border-slate-200/90 bg-white px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h3 className="text-sm font-bold text-slate-900">Pusat Laporan &amp; Sinkronisasi</h3>
+          <h3 className="text-sm font-semibold text-slate-900">Pusat Laporan &amp; Sinkronisasi</h3>
           <p className="mt-0.5 text-xs text-slate-500">
-            Export Excel dan ZIP foto bekerja penuh secara offline tanpa internet.
+            Export Excel dan ZIP foto tetap berjalan penuh secara offline di perangkat Anda.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -625,7 +626,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={onOpenCloudSync}
-            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors whitespace-nowrap"
           >
             <CloudUpload className="w-3.5 h-3.5" />
             Cloud Sync
@@ -633,7 +634,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={onExportExcel}
-            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             Excel
@@ -641,7 +642,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={onExportZip}
-            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
           >
             <FolderArchive className="w-3.5 h-3.5" />
             ZIP Foto
@@ -649,7 +650,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={onExportJson}
-            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             JSON
@@ -660,16 +661,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Pengguna Online & Login Terbaru (Live) — Khusus Admin */}
       {isAdmin && (
-      <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+        <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-emerald-700" />
-            <h3 className="text-sm font-bold text-slate-900">
-              Pengguna Online &amp; Login Terbaru (Live)
+            <Users className="w-4 h-4 text-slate-500" />
+            <h3 className="text-sm font-semibold text-slate-900">
+              Pengguna Online &amp; Login Terbaru
             </h3>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums ${
+            className={`inline-flex items-center gap-1.5 text-xs font-medium tabular-nums ${
               liveStatus === 'connected'
                 ? 'text-emerald-700'
                 : liveStatus === 'offline'
@@ -687,12 +688,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {onlineUsers.length > 0 && (
-          <div className="px-4 py-2.5 sm:px-5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="px-5 py-2.5 sm:px-6 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center gap-x-5 gap-y-1.5">
             {onlineUsers.map((u) => (
               <div key={u.clientId} className="inline-flex items-center gap-2 text-xs min-w-0">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="font-bold text-slate-900 truncate">{u.userName}</span>
-                <span className="text-[11px] text-slate-500 truncate">
+                <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                <span className="font-semibold text-slate-900 truncate">{u.userName}</span>
+                <span className="text-xs text-slate-500 truncate">
                   {u.position} · {u.shift}
                 </span>
               </div>
@@ -702,14 +703,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100">
           {state.loginLogs.slice(0, 4).length === 0 ? (
-            <p className="p-4 text-xs text-slate-500 md:col-span-2">
+            <p className="p-5 text-xs text-slate-500 md:col-span-2">
               Belum ada riwayat login portal.
             </p>
           ) : (
             state.loginLogs.slice(0, 4).map((lg, idx) => (
               <div
                 key={lg.id}
-                className={`px-4 py-3 sm:px-5 flex items-center gap-3 hover:bg-slate-50/60 transition-colors ${
+                className={`px-5 py-3 sm:px-6 flex items-center gap-3 hover:bg-slate-50/60 transition-colors ${
                   idx >= 2 ? 'md:border-t md:border-slate-100' : ''
                 }`}
               >
@@ -726,21 +727,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     href={lg.driveUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-10 h-10 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 text-[10px] font-bold flex items-center justify-center shrink-0"
+                    className="w-10 h-10 rounded-xl border border-slate-200 bg-slate-50 text-blue-700 text-xs font-semibold flex items-center justify-center shrink-0"
                   >
                     Drive
                   </a>
                 ) : (
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center shrink-0">
                     {lg.name.slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-900 truncate">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
                     {lg.name}{' '}
                     <span className="font-normal text-slate-500">· {lg.position}</span>
                   </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                  <p className="mt-0.5 text-xs text-slate-500 truncate">
                     {lg.shift} · {lg.timeText || formatDateTimeID(lg.timestampISO)} · {lg.location}
                   </p>
                 </div>
@@ -753,34 +754,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Absensi Karyawan Live (Admin) & Transaksi POS Terbaru */}
       {(isAdmin || canPos) && (
-      <section className={`grid grid-cols-1 ${isAdmin && canPos ? 'lg:grid-cols-2' : ''} gap-4`}>
+      <section className={`grid grid-cols-1 ${isAdmin && canPos ? 'lg:grid-cols-2' : ''} gap-5`}>
         {isAdmin && (
-        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="px-4 py-3 sm:px-5 border-b border-slate-100 flex items-center justify-between gap-2">
+        <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+          <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
-              <h3 className="text-sm font-bold text-slate-900 truncate">Absensi Karyawan Live</h3>
-              <span className="text-xs font-semibold text-emerald-700 tabular-nums">
+              <MapPin className="w-4 h-4 text-slate-500 shrink-0" />
+              <h3 className="text-sm font-semibold text-slate-900 truncate">Absensi Karyawan Terbaru</h3>
+              <span className="text-xs text-slate-500 tabular-nums">
                 ({state.attendance.length})
               </span>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('absensi')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-slate-900 whitespace-nowrap"
             >
               Semua Absensi
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="divide-y divide-slate-100 max-h-[320px] overflow-y-auto clean-scroll">
+          <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto clean-scroll">
             {state.attendance.slice(0, 6).length === 0 ? (
-              <p className="p-5 text-center text-xs text-slate-500">
+              <p className="p-6 text-center text-xs text-slate-500">
                 Belum ada absensi karyawan tercatat.
               </p>
             ) : (
               state.attendance.slice(0, 6).map((a) => (
-                <div key={a.id} className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3">
+                <div key={a.id} className="px-5 py-3 sm:px-6 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     {a.photo ? (
                       <button
@@ -795,29 +796,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         href={a.driveUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-10 h-10 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 text-[10px] font-bold flex items-center justify-center shrink-0"
+                        className="w-10 h-10 rounded-xl border border-slate-200 bg-slate-50 text-blue-700 text-xs font-semibold flex items-center justify-center shrink-0"
                       >
                         Drive
                       </a>
                     ) : (
-                      <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center shrink-0">
                         GPS
                       </div>
                     )}
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 truncate">
+                      <p className="text-xs font-semibold text-slate-900 truncate">
                         {a.employeeName}
                         {a.isRevised && (
-                          <span className="ml-1 text-[11px] font-medium text-blue-700">(Revisi)</span>
+                          <span className="ml-1 text-xs font-medium text-blue-700">(Revisi)</span>
                         )}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                      <p className="mt-0.5 text-xs text-slate-500 truncate">
                         {a.timestampText || formatDateTimeID(a.timestampISO)} · {a.location}
                       </p>
                     </div>
                   </div>
                   <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold shrink-0 ${
+                    className={`text-xs font-semibold shrink-0 ${
                       a.status === 'Izin / Sakit'
                         ? 'text-amber-700'
                         : a.status === 'Pulang'
@@ -825,15 +826,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           : 'text-emerald-700'
                     }`}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        a.status === 'Izin / Sakit'
-                          ? 'bg-amber-500'
-                          : a.status === 'Pulang'
-                            ? 'bg-blue-500'
-                            : 'bg-emerald-500'
-                      }`}
-                    />
                     {a.status}
                   </span>
                 </div>
@@ -844,33 +836,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {canPos && (
-        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="px-4 py-3 sm:px-5 border-b border-slate-100 flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">Transaksi POS Terbaru</h3>
+        <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+          <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">Transaksi POS Terbaru</h3>
             <button
               type="button"
               onClick={() => onNavigate('pos')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:text-red-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-red-800 hover:text-red-900 whitespace-nowrap"
             >
               Buka POS
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="divide-y divide-slate-100 max-h-[320px] overflow-y-auto clean-scroll">
+          <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto clean-scroll">
             {state.transactions.slice(0, 6).length === 0 ? (
-              <p className="p-5 text-center text-xs text-slate-500">
+              <p className="p-6 text-center text-xs text-slate-500">
                 Belum ada transaksi POS tercatat.
               </p>
             ) : (
               state.transactions.slice(0, 6).map((t) => (
-                <div key={t.id} className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3">
+                <div key={t.id} className="px-5 py-3 sm:px-6 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-mono text-xs font-semibold text-slate-900 truncate">{t.id}</p>
                     <p className="mt-0.5 text-xs text-slate-500 truncate">
                       {formatDateTimeID(t.date)} · {t.method} · {t.cashier}
                     </p>
                   </div>
-                  <span className="text-sm font-bold text-emerald-700 tabular-nums shrink-0">
+                  <span className="text-sm font-semibold text-slate-900 tabular-nums shrink-0">
                     {formatRp(t.total)}
                   </span>
                 </div>
@@ -884,15 +876,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Semua Aktivitas Live Feed — Khusus Admin */}
       {isAdmin && (
-      <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+        <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <Activity className="w-4 h-4 text-slate-800 shrink-0" />
-            <h3 className="text-sm font-bold text-slate-900 truncate">
-              Semua Aktivitas Pengguna (Live)
+            <Activity className="w-4 h-4 text-slate-500 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900 truncate">
+              Log Aktivitas Pengguna
             </h3>
-            <span className="text-xs font-medium text-slate-500 tabular-nums">
-              · {state.auditLogs.length} log
+            <span className="text-xs text-slate-500 tabular-nums">
+              · {state.auditLogs.length} catatan
             </span>
           </div>
           <button
@@ -905,8 +897,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
 
-        <div className="px-4 py-2.5 sm:px-5 border-b border-slate-100 bg-slate-50/60 overflow-x-auto clean-scroll">
-          <div className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1">
+        <div className="px-5 py-2.5 sm:px-6 border-b border-slate-100 bg-slate-50/50 overflow-x-auto clean-scroll">
+          <div className="inline-flex items-center gap-1 rounded-xl bg-slate-200/60 p-1">
             {(
               [
                 { id: 'semua', label: 'Semua' },
@@ -924,9 +916,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 key={chip.id}
                 type="button"
                 onClick={() => setActivityFilter(chip.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                   activityFilter === chip.id
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-white text-slate-900 font-semibold shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -945,36 +937,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             filteredActivities.map((a) => (
               <div
                 key={a.id}
-                className="px-4 py-3 sm:px-5 flex items-start justify-between gap-3 hover:bg-slate-50/60 transition-colors"
+                className="px-5 py-3.5 sm:px-6 flex items-start justify-between gap-3 hover:bg-slate-50/60 transition-colors"
               >
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-xs text-slate-900 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-bold">{a.action}</span>
-                    <span className="font-mono text-[11px] text-slate-400">{a.refId}</span>
+                    <span className="font-semibold">{a.action}</span>
+                    <span className="font-mono text-xs text-slate-400">{a.refId}</span>
                     {a.shiftLabel && (
-                      <span className="text-[11px] font-semibold text-blue-700">
+                      <span className="text-xs font-medium text-blue-700">
                         · {a.shiftLabel}
                       </span>
                     )}
                   </p>
-                  <p className="text-xs text-slate-700 break-words leading-relaxed">{a.detail}</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs text-slate-600 break-words leading-relaxed">{a.detail}</p>
+                  <p className="text-xs text-slate-500">
                     {formatDateTimeID(a.date)} ·{' '}
                     <strong className="text-slate-700">{a.userName || a.role}</strong>
                     {a.userPosition ? ` (${a.userPosition})` : ''}
                   </p>
                 </div>
                 <span
-                  className={`inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0 ${
+                  className={`text-xs font-medium shrink-0 ${
                     a.syncStatus === 'synced' ? 'text-emerald-700' : 'text-amber-700'
                   }`}
                 >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      a.syncStatus === 'synced' ? 'bg-emerald-500' : 'bg-amber-500'
-                    }`}
-                  />
-                  {a.syncStatus === 'synced' ? 'Cloud' : 'Live'}
+                  {a.syncStatus === 'synced' ? 'Tersinkron' : 'Lokal'}
                 </span>
               </div>
             ))

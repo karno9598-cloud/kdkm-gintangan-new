@@ -64,15 +64,21 @@ export function getDailyTransactionSummary(
   };
 }
 
+export interface TransferOcrData {
+  nominalTransfer: number;
+  kodeTransaksi?: string;
+  bankAtauAplikasi: string;
+  waktuTransfer: string;
+  namaPengirim?: string;
+  namaPenerima?: string;
+  statusTransaksi?: string;
+  ringkasan: string;
+}
+
 export interface TransferOcrResponse {
   ok: boolean;
   error?: string;
-  data?: {
-    nominalTransfer: number;
-    bankAtauAplikasi: string;
-    waktuTransfer: string;
-    ringkasan: string;
-  };
+  data?: TransferOcrData;
 }
 
 function detectMime(dataUrl: string): 'image/jpeg' | 'image/png' | 'image/webp' {

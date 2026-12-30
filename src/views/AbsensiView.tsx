@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -14,9 +14,11 @@ import {
   ImagePlus,
   Lock,
   LogIn,
+  MessageCircle,
   MessageSquarePlus,
   Plus,
   Send,
+  Share2,
   ShieldCheck,
   Shuffle,
   Trash2,
@@ -147,6 +149,10 @@ interface AbsensiViewProps {
     decision: 'Disetujui' | 'Ditolak',
     adminNote?: string
   ) => void;
+  onOpenWaAttendance?: (record: AttendanceRecord) => void;
+  onShareWaAttendance?: (record: AttendanceRecord) => void | Promise<void>;
+  waCcTags?: string;
+  onSaveWaCcTags?: (ccTags: string) => void;
   onOpenPhoto: (src: string, title: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
@@ -190,6 +196,10 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
   onDeleteEmployee,
   onSubmitRequest,
   onReviewRequest,
+  onOpenWaAttendance,
+  onShareWaAttendance,
+  waCcTags = '',
+  onSaveWaCcTags,
   onOpenPhoto,
   onNotify,
 }) => {
@@ -218,6 +228,13 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'Semua' | AttendanceRecord['status']>('Semua');
   const [attSearchQuery, setAttSearchQuery] = useState('');
   const [loginSearchQuery, setLoginSearchQuery] = useState('');
+  const [ccTextDraft, setCcTextDraft] = useState(() =>
+    (waCcTags || '').replace(/\r\n/g, '\n')
+  );
+  useEffect(() => {
+    setCcTextDraft((waCcTags || '').replace(/\r\n/g, '\n'));
+  }, [waCcTags]);
+  const normalizedCcText = ccTextDraft.replace(/\r\n/g, '\n').trim();
 
   // Schedule tab state
   const [selectedDateKey, setSelectedDateKey] = useState(todayWibKey);
@@ -241,6 +258,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
   const [overrideMode, setOverrideMode] = useState<ScheduleDayStatus | 'reset'>('Masuk');
   const [overrideShift, setOverrideShift] = useState<string>('Shift Pagi');
   const [overrideNote, setOverrideNote] = useState('');
+  const [autoCoverPartnerFull, setAutoCoverPartnerFull] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [dossierTarget, setDossierTarget] = useState<Employee | null>(null);
   const [randomModalOpen, setRandomModalOpen] = useState(false);
@@ -421,41 +439,67 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
     selectedDateKey,
   ]);
 
+  const overridePartner = useMemo(() => {
+    if (!overrideTarget || activeEmployees.length !== 2) return null;
+    return activeEmployees.find((e) => e.id !== overrideTarget.employee.id) || null;
+  }, [overrideTarget, activeEmployees]);
+
   // Override preview warning
   const overridePreviewWarnings = useMemo(() => {
     if (!overrideTarget) return [];
     const nextList = employees.map((emp) => {
-      if (emp.id !== overrideTarget.employee.id) return emp;
-      const nextOv = { ...(emp.dateOverrides || {}) };
-      if (overrideMode === 'reset') {
-        delete nextOv[overrideTarget.dateKey];
-      } else {
+      if (emp.id === overrideTarget.employee.id) {
+        const nextOv = { ...(emp.dateOverrides || {}) };
+        if (overrideMode === 'reset') {
+          delete nextOv[overrideTarget.dateKey];
+        } else {
+          nextOv[overrideTarget.dateKey] = {
+            status: overrideMode,
+            shift:
+              overrideMode === 'Masuk'
+                ? normalizeScheduleShift(overrideShift)
+                : 'Libur',
+            note: overrideNote.trim(),
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return { ...emp, dateOverrides: nextOv };
+      }
+      if (
+        overrideMode === 'Off' &&
+        overridePartner &&
+        autoCoverPartnerFull &&
+        emp.id === overridePartner.id
+      ) {
+        const nextOv = { ...(emp.dateOverrides || {}) };
         nextOv[overrideTarget.dateKey] = {
-          status: overrideMode,
-          shift:
-            overrideMode === 'Masuk'
-              ? normalizeScheduleShift(overrideShift)
-              : 'Libur',
-          note: overrideNote.trim(),
+          status: 'Masuk',
+          shift: 'Shift Full',
+          note: 'Rekan libur · Pagi+Siang (07:00–17:00)',
           updatedAt: new Date().toISOString(),
         };
+        return { ...emp, dateOverrides: nextOv };
       }
-      return { ...emp, dateOverrides: nextOv };
+      return emp;
     });
     const cov = computeShiftCoverageForDate(nextList, overrideTarget.dateKey);
     const warns: string[] = [];
     if (!cov.pagiOk) {
       warns.push(
-        `Shift Pagi hanya ${cov.pagiNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
+        cov.isCompactTeam
+          ? 'Shift Pagi (07:00–12:00) belum ada petugas'
+          : `Shift Pagi hanya ${cov.pagiNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
       );
     }
     if (!cov.siangOk) {
       warns.push(
-        `Shift Siang hanya ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
+        cov.isCompactTeam
+          ? 'Shift Siang (12:00–17:00) belum ada petugas'
+          : `Shift Siang hanya ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
       );
     }
     return warns;
-  }, [overrideTarget, overrideMode, overrideShift, overrideNote, employees]);
+  }, [overrideTarget, overrideMode, overrideShift, overrideNote, overridePartner, autoCoverPartnerFull, employees]);
 
   // Request workDays validation
   const reqNeedsWorkDays =
@@ -669,6 +713,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
     const existingOv = emp.dateOverrides?.[dateKey];
     const resolved = resolveEmployeeScheduleForDate(emp, dateKey);
     setOverrideTarget({ employee: emp, dateKey });
+    setAutoCoverPartnerFull(true);
     if (existingOv) {
       setOverrideMode(existingOv.status);
       setOverrideShift(normalizeScheduleShift(existingOv.shift || emp.defaultShift));
@@ -690,6 +735,15 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
       overrideMode === 'Masuk' ? normalizeScheduleShift(overrideShift) : 'Libur',
       overrideNote.trim()
     );
+    if (overrideMode === 'Off' && overridePartner && autoCoverPartnerFull) {
+      onToggleDateSchedule(
+        overridePartner.id,
+        overrideTarget.dateKey,
+        'Masuk',
+        'Shift Full',
+        'Rekan libur · Pagi+Siang (07:00–17:00)'
+      );
+    }
     setOverrideTarget(null);
   };
 
@@ -1012,7 +1066,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
               <p className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
                 {adminTodayAttStats.pulang}
               </p>
-              <p className="mt-1 text-xs text-slate-500">Target 6 jam kerja</p>
+              <p className="mt-1 text-xs text-slate-500">Target 5j / 10j (Full)</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <p className="text-xs font-medium text-slate-500">Izin / Sakit Hari Ini</p>
@@ -1029,6 +1083,51 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
               <p className="mt-1 text-xs text-slate-500">Total log: {loginLogs.length}</p>
             </div>
           </section>
+
+          {onSaveWaCcTags && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                    Teks CC Laporan Telegram
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Tulis teks biasa persis seperti yang ingin ditampilkan di akhir pesan Telegram (Check In, Check Out, Izin &amp; Close Shift).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => onSaveWaCcTags(normalizedCcText)}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                >
+                  Simpan Teks CC
+                </button>
+              </div>
+              <div>
+                <label htmlFor="absensi-cc-textarea" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Blok Teks CC (multi-baris bebas)
+                </label>
+                <textarea
+                  id="absensi-cc-textarea"
+                  rows={4}
+                  value={ccTextDraft}
+                  disabled={readOnly}
+                  onChange={(e) => setCcTextDraft(e.target.value)}
+                  placeholder={'cc\n@~Nama Anggota 1\n@~Nama Anggota 2\n@~Nama Anggota 3'}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-relaxed font-sans text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-400 resize-y"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  Teks akan disisipkan apa adanya tanpa penambahan simbol atau perubahan karakter. Kosongkan jika tidak ingin menyertakan blok cc.
+                </span>
+                {normalizedCcText !== (waCcTags || '').replace(/\r\n/g, '\n').trim() && (
+                  <span className="text-amber-700 font-semibold">Ada perubahan belum disimpan</span>
+                )}
+              </div>
+            </section>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Automatic Attendance Feed */}
@@ -1141,21 +1240,49 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                             )}
                           </div>
                         </div>
-                        <span
-                          className={`text-xs font-bold shrink-0 whitespace-nowrap ${
-                            a.status === 'Izin / Sakit'
-                              ? 'text-amber-700'
-                              : a.status === 'Pulang'
-                                ? isEarly
-                                  ? 'text-amber-700'
-                                  : 'text-blue-700'
-                                : isLate
-                                  ? 'text-red-700'
-                                  : 'text-emerald-700'
-                          }`}
-                        >
-                          {a.status}
-                        </span>
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <span
+                            className={`text-xs font-bold whitespace-nowrap ${
+                              a.status === 'Izin / Sakit'
+                                ? 'text-amber-700'
+                                : a.status === 'Pulang'
+                                  ? isEarly
+                                    ? 'text-amber-700'
+                                    : 'text-blue-700'
+                                  : isLate
+                                    ? 'text-red-700'
+                                    : 'text-emerald-700'
+                            }`}
+                          >
+                            {a.status}
+                          </span>
+                          {isAdmin && (onOpenWaAttendance || onShareWaAttendance) && (
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {onShareWaAttendance && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onShareWaAttendance(a)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                                  title={`Bagikan laporan absensi ${a.employeeName} ke WhatsApp`}
+                                >
+                                  <Share2 className="w-3 h-3" />
+                                  Bagikan WA
+                                </button>
+                              )}
+                              {onOpenWaAttendance && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenWaAttendance(a)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+                                  title={`Kirim laporan Telegram untuk ${a.employeeName}`}
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  Telegram
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })
@@ -1244,7 +1371,9 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                 {selectedStats.total} orang
               </p>
               <p className="mt-1 text-xs text-slate-500 truncate">
-                Target formasi: 6 karyawan + 1 Manager
+                {selectedStats.total <= 2
+                  ? 'Mode 2 Karyawan: Pagi 07–12 · Siang 12–17 · Libur = Full'
+                  : 'Target formasi: 6 karyawan + 1 Manager'}
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -1285,40 +1414,46 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                 <div className="flex items-center gap-2">
                   <Users className="w-4 h-4 text-slate-700" />
                   <h3 className="text-sm font-bold text-slate-900">
-                    Formasi Tim &amp; Cakupan Minimal {MIN_NON_MANAGER_PER_SHIFT} Non-Manager / Shift
+                    {weeklyCoverageRows[0]?.cov.isCompactTeam
+                      ? 'Cakupan Shift Harian (Min. 1 Petugas / Shift · Libur = Shift Full)'
+                      : `Formasi Tim & Cakupan Minimal ${MIN_NON_MANAGER_PER_SHIFT} Non-Manager / Shift`}
                   </h3>
                 </div>
                 <span className="text-[11px] font-mono text-slate-500 tabular-nums">
-                  Pagi 07:00–13:00 · Siang 11:00–17:00+ WIB
+                  Pagi 07:00–12:00 · Siang 12:00–17:00 · Full 07:00–17:00 WIB
                 </span>
               </div>
 
               <div className="p-4 sm:px-5 space-y-3">
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs tabular-nums">
-                  {(Object.keys(TEAM_ROLE_QUOTA_TARGET) as Array<keyof typeof TEAM_ROLE_QUOTA_TARGET>).map(
-                    (roleKey) => {
-                      const current = roleQuotaCounts[roleKey];
-                      const target = TEAM_ROLE_QUOTA_TARGET[roleKey];
-                      const matched = current === target;
-                      return (
-                        <span
-                          key={roleKey}
-                          className={matched ? 'text-slate-700' : 'text-amber-700 font-semibold'}
-                        >
-                          {roleKey}:{' '}
-                          <strong className="font-mono">
-                            {current}/{target}
-                          </strong>
-                        </span>
-                      );
-                    }
-                  )}
-                </div>
+                {activeEmployees.length > 2 && (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs tabular-nums">
+                    {(Object.keys(TEAM_ROLE_QUOTA_TARGET) as Array<keyof typeof TEAM_ROLE_QUOTA_TARGET>).map(
+                      (roleKey) => {
+                        const current = roleQuotaCounts[roleKey];
+                        const target = TEAM_ROLE_QUOTA_TARGET[roleKey];
+                        const matched = current === target;
+                        return (
+                          <span
+                            key={roleKey}
+                            className={matched ? 'text-slate-700' : 'text-amber-700 font-semibold'}
+                          >
+                            {roleKey}:{' '}
+                            <strong className="font-mono">
+                              {current}/{target}
+                            </strong>
+                          </span>
+                        );
+                      }
+                    )}
+                  </div>
+                )}
 
                 <div className="overflow-x-auto clean-scroll">
                   <div className="grid grid-cols-7 gap-2 min-w-[640px] text-center text-[11px] tabular-nums">
                     {weeklyCoverageRows.map(({ col, cov }) => {
                       const ok = cov.pagiOk && cov.siangOk;
+                      const pagiDisplay = cov.isCompactTeam ? cov.pagiTotalCount : cov.pagiNonManagerCount;
+                      const siangDisplay = cov.isCompactTeam ? cov.siangTotalCount : cov.siangNonManagerCount;
                       return (
                         <div
                           key={col.dateKey}
@@ -1330,10 +1465,10 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                         >
                           <p className="font-bold text-slate-800">{col.shortDay}</p>
                           <p className={`mt-1 font-mono ${cov.pagiOk ? 'text-emerald-700' : 'text-amber-800 font-bold'}`}>
-                            Pagi: {cov.pagiNonManagerCount}
+                            Pagi: {pagiDisplay}
                           </p>
                           <p className={`font-mono ${cov.siangOk ? 'text-emerald-700' : 'text-amber-800 font-bold'}`}>
-                            Siang: {cov.siangNonManagerCount}
+                            Siang: {siangDisplay}
                           </p>
                           {cov.fullCount > 0 && (
                             <p className="font-mono text-[10px] font-bold text-amber-800 mt-0.5">
@@ -1350,7 +1485,9 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                   <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 space-y-1">
                     <p className="font-bold inline-flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-                      Peringatan: Shift Kurang dari {MIN_NON_MANAGER_PER_SHIFT} Karyawan Non-Manager
+                      {weeklyCoverageRows[0]?.cov.isCompactTeam
+                        ? 'Peringatan: Ada Shift Belum Terisi'
+                        : `Peringatan: Shift Kurang dari ${MIN_NON_MANAGER_PER_SHIFT} Karyawan Non-Manager`}
                     </p>
                     <p className="leading-relaxed">{weeklyCoverageWarnings.join(' · ')}</p>
                   </div>
@@ -1360,9 +1497,10 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
           ) : (
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
               <span>
-                <strong className="text-slate-900">Jam Kerja 6 Jam/Hari:</strong> Shift Pagi{' '}
-                <span className="font-mono">07:00–13:00 WIB</span> · Shift Siang{' '}
-                <span className="font-mono">11:00–17:00+ WIB</span>
+                <strong className="text-slate-900">Jam Kerja Shift:</strong> Shift Pagi{' '}
+                <span className="font-mono">07:00–12:00 WIB</span> · Shift Siang{' '}
+                <span className="font-mono">12:00–17:00 WIB</span> · Shift Full (saat rekan libur){' '}
+                <span className="font-mono">07:00–17:00 WIB</span>
               </span>
               <span className="text-[11px] text-slate-500">
                 Libur maks. {MAX_OFF_DAYS_PER_WEEK} hari/minggu · Status absensi hanya tampil untuk Admin
@@ -1504,7 +1642,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
               <div className="overflow-x-auto clean-scroll">
                 <table className="w-full text-left border-collapse min-w-[820px]">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                    <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
                       <th className="py-3 px-4 w-56">Karyawan &amp; Pola Mingguan</th>
                       <th className="py-3 px-3 w-48">
                         {isAdmin ? 'Status Kehadiran' : 'Jadwal'}{' '}
@@ -1749,7 +1887,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                                   {isMasuk ? compactShiftLabel(cellSched.shift) : 'Libur'}
                                 </span>
                                 {isOverride && (
-                                  <span className="block text-[9px] font-bold uppercase tracking-tight text-blue-700 mt-0.5">
+                                  <span className="block text-[10px] font-semibold text-blue-700 mt-0.5">
                                     Khusus
                                   </span>
                                 )}
@@ -1828,28 +1966,100 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                             </p>
                           </div>
                           {isAdmin ? (
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-xs font-bold shrink-0 ${
-                                isPresent
-                                  ? 'text-emerald-700'
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap ${
+                                  isPresent
+                                    ? 'text-emerald-700'
+                                    : item.presence === 'izin_sakit'
+                                      ? 'text-amber-700'
+                                      : 'text-slate-600'
+                                }`}
+                              >
+                                {isPresent ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Clock className="w-3.5 h-3.5 text-amber-600" />
+                                )}
+                                {isPresent
+                                  ? item.presence === 'masuk_pulang'
+                                    ? 'Sudah Pulang'
+                                    : 'Hadir'
                                   : item.presence === 'izin_sakit'
-                                    ? 'text-amber-700'
-                                    : 'text-slate-600'
-                              }`}
-                            >
-                              {isPresent ? (
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                              ) : (
-                                <Clock className="w-3.5 h-3.5 text-amber-600" />
-                              )}
-                              {isPresent
-                                ? item.presence === 'masuk_pulang'
-                                  ? 'Sudah Pulang'
-                                  : 'Hadir'
-                                : item.presence === 'izin_sakit'
-                                  ? 'Izin / Sakit'
-                                  : 'Belum Absen'}
-                            </span>
+                                    ? 'Izin / Sakit'
+                                    : 'Belum Absen'}
+                              </span>
+                              {(() => {
+                                if (!isPresent || (!onShareWaAttendance && !onOpenWaAttendance)) {
+                                  return null;
+                                }
+                                const empKey = item.employee.name.trim().toLowerCase();
+                                const openAttRec = records.find(
+                                  (r) =>
+                                    r.employeeName.trim().toLowerCase() === empKey &&
+                                    (r.status === 'Masuk' || r.status === 'Hadir') &&
+                                    Boolean(r.timestampISO) &&
+                                    getWibDateKey(r.timestampISO) === selectedDateKey
+                                );
+                                const closeAttRec = records.find(
+                                  (r) =>
+                                    r.employeeName.trim().toLowerCase() === empKey &&
+                                    r.status === 'Pulang' &&
+                                    Boolean(r.timestampISO) &&
+                                    getWibDateKey(r.timestampISO) === selectedDateKey
+                                );
+                                if (!openAttRec && !closeAttRec) return null;
+                                const showSuffix = Boolean(openAttRec && closeAttRec);
+                                return (
+                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                    {openAttRec && onShareWaAttendance && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void onShareWaAttendance(openAttRec)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                                        title={`Bagikan absensi open shift ${item.employee.name} ke WhatsApp`}
+                                      >
+                                        <Share2 className="w-3 h-3" />
+                                        {showSuffix ? 'WA Masuk' : 'Bagikan WA'}
+                                      </button>
+                                    )}
+                                    {openAttRec && onOpenWaAttendance && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenWaAttendance(openAttRec)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+                                        title={`Kirim laporan Telegram absensi masuk ${item.employee.name}`}
+                                      >
+                                        <MessageCircle className="w-3 h-3" />
+                                        {showSuffix ? 'TG Masuk' : 'Telegram'}
+                                      </button>
+                                    )}
+                                    {closeAttRec && onShareWaAttendance && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void onShareWaAttendance(closeAttRec)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-50 whitespace-nowrap"
+                                        title={`Bagikan absensi close shift / pulang ${item.employee.name} ke WhatsApp`}
+                                      >
+                                        <Share2 className="w-3 h-3" />
+                                        {showSuffix ? 'WA Pulang' : 'Bagikan WA'}
+                                      </button>
+                                    )}
+                                    {closeAttRec && onOpenWaAttendance && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenWaAttendance(closeAttRec)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-50 whitespace-nowrap"
+                                        title={`Kirim laporan Telegram absensi pulang ${item.employee.name}`}
+                                      >
+                                        <MessageCircle className="w-3 h-3" />
+                                        {showSuffix ? 'TG Pulang' : 'Telegram'}
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
                           ) : (
                             <span className="text-xs font-semibold text-emerald-700 shrink-0 tabular-nums">
                               {rule.name}
@@ -2650,7 +2860,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                 required
                 value={empNameInput}
                 onChange={(e) => setEmpNameInput(e.target.value)}
-                placeholder="Contoh: Rina Wulandari"
+                placeholder="Contoh: Moh. Ghozainul Ilmi"
                 className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:bg-white"
               />
             </div>
@@ -2765,7 +2975,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-0.5">
                 <p className="font-bold inline-flex items-center gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                  Peringatan Kuota Shift (&lt;{MIN_NON_MANAGER_PER_SHIFT} non-Manager):
+                  Peringatan Kuota Shift:
                 </p>
                 <p className="text-[11px] leading-relaxed">
                   {empPreviewCoverageWarnings.join(' · ')}
@@ -2889,6 +3099,26 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
                   className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:bg-white"
                 />
               </div>
+            )}
+
+            {overrideMode === 'Off' && overridePartner && (
+              <label className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoCoverPartnerFull}
+                  onChange={(e) => setAutoCoverPartnerFull(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-blue-400 text-blue-700 focus:ring-blue-600"
+                />
+                <span>
+                  <strong className="block">
+                    Otomatis jadwalkan {overridePartner.name} ke Shift Full (07:00–17:00 WIB)
+                  </strong>
+                  <span className="text-[11px] text-blue-800 leading-snug">
+                    Karena tim berjumlah 2 karyawan, saat {overrideTarget.employee.name} libur maka{' '}
+                    {overridePartner.name} mengisi Shift Pagi &amp; Siang.
+                  </span>
+                </span>
+              </label>
             )}
 
             {overridePreviewWarnings.length > 0 && (
@@ -3070,15 +3300,15 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
-                Pagi/Siang 6j (07–13 / 11–17+)
+                Pagi/Siang 5j (07–12 / 12–17)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />
+                Full 10j (07–17 · Pagi+Siang 1 Karyawan)
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-sm bg-blue-500" />
                 Adaptif 8j (07–15 / 09–17)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />
-                Full 10j (07–17 · Sendirian)
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-sm bg-slate-300" />
@@ -3090,7 +3320,7 @@ export const AbsensiView: React.FC<AbsensiViewProps> = ({
             <div className="overflow-x-auto clean-scroll rounded-xl border border-slate-200">
               <table className="w-full text-left border-collapse min-w-[780px] text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
                     <th className="py-2.5 px-3 w-48">Karyawan</th>
                     {randomPreview.weekColumns.map((col) => (
                       <th key={col.dateKey} className="py-2.5 px-1.5 text-center">

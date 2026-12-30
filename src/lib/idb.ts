@@ -1,10 +1,20 @@
-import type { AppState, GasConfig } from '../types';
+import type { AppState, GasConfig, LoginLog, Role, TabId } from '../types';
 
 const DB_NAME = 'kdkmp_gintangan_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'kv';
 const STATE_KEY = 'app_state_v7';
 const GAS_CONFIG_KEY = 'gas_config_v7';
+const DEVICE_SESSION_KEY = 'kdkmp_device_session_v1';
+
+export interface StoredDeviceSession {
+  activeLogin: LoginLog;
+  role: Exclude<Role, 'admin'>;
+  activeTab?: TabId;
+  deviceId?: string;
+  sessionToken?: string;
+  savedAt: string;
+}
 
 const memoryStore = new Map<string, unknown>();
 
@@ -88,4 +98,71 @@ export async function getStoredGasConfig(): Promise<GasConfig> {
 
 export async function saveStoredGasConfig(config: GasConfig): Promise<boolean> {
   return idbSet(GAS_CONFIG_KEY, config);
+}
+
+export function saveDeviceSession(session: StoredDeviceSession | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!session) {
+      localStorage.removeItem(DEVICE_SESSION_KEY);
+      return;
+    }
+    const compact: StoredDeviceSession = {
+      activeLogin: { ...session.activeLogin, photo: '' },
+      role: session.role === 'pengawas' ? 'pengawas' : 'kasir',
+      activeTab: session.activeTab,
+      deviceId: session.deviceId,
+      sessionToken: session.sessionToken,
+      savedAt: session.savedAt,
+    };
+    localStorage.setItem(DEVICE_SESSION_KEY, JSON.stringify(compact));
+  } catch {
+    // ignore storage quota / private mode restrictions
+  }
+}
+
+export function getDeviceSession(): StoredDeviceSession | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(DEVICE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredDeviceSession>;
+    const login = parsed?.activeLogin;
+    if (
+      !login ||
+      typeof login !== 'object' ||
+      typeof login.id !== 'string' ||
+      !login.id ||
+      typeof login.name !== 'string' ||
+      !login.name.trim()
+    ) {
+      return null;
+    }
+    return {
+      activeLogin: {
+        id: login.id,
+        name: login.name,
+        position: typeof login.position === 'string' ? login.position : 'Kasir',
+        shift: typeof login.shift === 'string' ? login.shift : 'Shift Pagi',
+        timestampISO: typeof login.timestampISO === 'string' ? login.timestampISO : '',
+        timestampText: typeof login.timestampText === 'string' ? login.timestampText : '',
+        dateText: typeof login.dateText === 'string' ? login.dateText : '',
+        timeText: typeof login.timeText === 'string' ? login.timeText : '',
+        location: typeof login.location === 'string' ? login.location : '',
+        alamat: typeof login.alamat === 'string' ? login.alamat : '',
+        lat: typeof login.lat === 'number' ? login.lat : null,
+        lng: typeof login.lng === 'number' ? login.lng : null,
+        photo: typeof login.photo === 'string' ? login.photo : '',
+        driveUrl: typeof login.driveUrl === 'string' ? login.driveUrl : undefined,
+        syncStatus: login.syncStatus === 'synced' ? 'synced' : 'pending',
+      },
+      role: parsed.role === 'pengawas' ? 'pengawas' : 'kasir',
+      activeTab: typeof parsed.activeTab === 'string' ? (parsed.activeTab as TabId) : undefined,
+      deviceId: typeof parsed.deviceId === 'string' ? parsed.deviceId : undefined,
+      sessionToken: typeof parsed.sessionToken === 'string' ? parsed.sessionToken : undefined,
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    };
+  } catch {
+    return null;
+  }
 }

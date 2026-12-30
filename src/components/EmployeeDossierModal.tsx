@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { Employee } from '../types';
 import { compressImageFile, formatDateTimeID, isSafeHttpUrl } from '../lib/format';
+import { countEmployeeWorkDays } from '../lib/whatsappReport';
 import { Modal } from './Modal';
 
 export type EmployeeDossierPatch = Pick<
@@ -513,7 +514,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
           <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <FileScan className="w-4 h-4 text-red-700" />
-              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+              <h4 className="text-xs font-bold text-slate-900">
                 1. Dokumen KTP &amp; Kartu Keluarga (OCR Otomatis)
               </h4>
             </div>
@@ -770,7 +771,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
         <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2">
             <UserCheck className="w-4 h-4 text-slate-700" />
-            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+            <h4 className="text-xs font-bold text-slate-900">
               2. Identitas Pribadi (Hasil OCR KTP / KK)
             </h4>
           </div>
@@ -1018,7 +1019,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
         <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2">
             <Phone className="w-4 h-4 text-emerald-700" />
-            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+            <h4 className="text-xs font-bold text-slate-900">
               3. Kontak Pribadi, Keluarga Terdekat &amp; Shareloc Rumah
             </h4>
           </div>
@@ -1159,7 +1160,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
         {/* Section 4: Data Kepegawaian & Lainnya */}
         <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70">
-            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+            <h4 className="text-xs font-bold text-slate-900">
               4. Data Kepegawaian &amp; Administrasi Lainnya
             </h4>
           </div>
@@ -1173,6 +1174,16 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
                 onChange={(e) => setField('tanggalMulaiKerja', e.target.value)}
                 className="w-full min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs tabular-nums focus:bg-white"
               />
+              {form.tanggalMulaiKerja && (
+                <p className="mt-1 text-[11px] text-emerald-700 font-medium tabular-nums">
+                  Masuk kerja hari ke-
+                  {countEmployeeWorkDays([], employee.name, new Date().toISOString(), {
+                    ...employee,
+                    tanggalMulaiKerja: form.tanggalMulaiKerja,
+                  })}{' '}
+                  s.d. hari ini
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Bank</label>

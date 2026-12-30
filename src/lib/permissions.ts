@@ -96,7 +96,7 @@ export function getPositionSummary(positionRaw?: string | null): {
         menus: [
           'Semua Menu & Submenu Operasional + Armada',
           'Log Absensi Otomatis & Riwayat Login Portal',
-          'Atur 7 Karyawan, Jadwal 6 Jam & Kuota Libur',
+          'Atur Karyawan, Jadwal Shift & Kuota Libur',
           'History Aktivitas User, Cloud Sync & Ekspor',
         ],
         note: 'Setara Admin penuh. Memerlukan verifikasi username & password Admin saat login untuk memantau absensi portal, aktivitas user, dan mengatur jadwal.',

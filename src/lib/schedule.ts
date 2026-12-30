@@ -11,9 +11,9 @@ export const STANDARD_SCHEDULE_SHIFTS = ['Shift Pagi', 'Shift Siang'] as const;
 export const SCHEDULE_SHIFTS = [
   'Shift Pagi',
   'Shift Siang',
+  'Shift Full',
   'Shift Pagi 8J',
   'Shift Siang 8J',
-  'Shift Full',
 ] as const;
 export type ScheduleShiftName = (typeof SCHEDULE_SHIFTS)[number];
 
@@ -35,31 +35,45 @@ export interface ShiftTimeRule {
 export const SHIFT_TIME_RULES: Record<ScheduleShiftName, ShiftTimeRule> = {
   'Shift Pagi': {
     name: 'Shift Pagi',
-    shortLabel: 'Pagi (07:00–13:00)',
-    compactBadge: 'Pagi 6j',
+    shortLabel: 'Pagi (07:00–12:00)',
+    compactBadge: 'Pagi 5j',
     checkInLabel: '07:00 WIB',
-    checkOutLabel: '13:00 WIB',
+    checkOutLabel: '12:00 WIB',
     checkInHour: 7,
     checkInMinute: 0,
-    checkOutHour: 13,
+    checkOutHour: 12,
     checkOutMinute: 0,
-    workHours: 6,
-    windowLabel: '07:00–13:00 WIB · 6 jam kerja',
-    summaryText: 'Check-In <= 07:00 WIB · Check-Out 13:00 WIB (6 jam)',
+    workHours: 5,
+    windowLabel: '07:00–12:00 WIB · 5 jam kerja',
+    summaryText: 'Check-In <= 07:00 WIB · Check-Out 12:00 WIB (5 jam)',
   },
   'Shift Siang': {
     name: 'Shift Siang',
-    shortLabel: 'Siang (11:00–17:00+)',
-    compactBadge: 'Siang 6j',
-    checkInLabel: '11:00 WIB',
-    checkOutLabel: '17:00+ WIB',
-    checkInHour: 11,
+    shortLabel: 'Siang (12:00–17:00)',
+    compactBadge: 'Siang 5j',
+    checkInLabel: '12:00 WIB',
+    checkOutLabel: '17:00 WIB',
+    checkInHour: 12,
     checkInMinute: 0,
     checkOutHour: 17,
     checkOutMinute: 0,
-    workHours: 6,
-    windowLabel: '11:00–17:00+ WIB · 6 jam kerja',
-    summaryText: 'Check-In <= 11:00 WIB · Check-Out 17:00+ WIB (6 jam)',
+    workHours: 5,
+    windowLabel: '12:00–17:00 WIB · 5 jam kerja',
+    summaryText: 'Check-In <= 12:00 WIB · Check-Out 17:00 WIB (5 jam)',
+  },
+  'Shift Full': {
+    name: 'Shift Full',
+    shortLabel: 'Full (07:00–17:00)',
+    compactBadge: 'Full 10j',
+    checkInLabel: '07:00 WIB',
+    checkOutLabel: '17:00 WIB',
+    checkInHour: 7,
+    checkInMinute: 0,
+    checkOutHour: 17,
+    checkOutMinute: 0,
+    workHours: 10,
+    windowLabel: '07:00–17:00 WIB · Pagi & Siang (1 Karyawan)',
+    summaryText: 'Check-In <= 07:00 WIB · Check-Out 17:00 WIB (10 jam · Pagi+Siang saat libur)',
   },
   'Shift Pagi 8J': {
     name: 'Shift Pagi 8J',
@@ -88,20 +102,6 @@ export const SHIFT_TIME_RULES: Record<ScheduleShiftName, ShiftTimeRule> = {
     workHours: 8,
     windowLabel: '09:00–17:00 WIB · 8 jam kerja',
     summaryText: 'Check-In <= 09:00 WIB · Check-Out 17:00 WIB (8 jam)',
-  },
-  'Shift Full': {
-    name: 'Shift Full',
-    shortLabel: 'Full (07:00–17:00)',
-    compactBadge: 'Full 10j',
-    checkInLabel: '07:00 WIB',
-    checkOutLabel: '17:00 WIB',
-    checkInHour: 7,
-    checkInMinute: 0,
-    checkOutHour: 17,
-    checkOutMinute: 0,
-    workHours: 10,
-    windowLabel: '07:00–17:00 WIB · 10 jam kerja (Full)',
-    summaryText: 'Check-In <= 07:00 WIB · Check-Out 17:00 WIB (10 jam · Sendirian)',
   },
 };
 
@@ -167,8 +167,8 @@ export function formatCompactShiftBadge(shift?: string | null): string {
 }
 
 export function suggestShiftByWibHour(hour: number): ScheduleShiftName {
-  // Pagi 07:00-13:00, Siang 11:00-17:00+
-  if (hour >= 10) return 'Shift Siang';
+  // Pagi 07:00-12:00, Siang 12:00-17:00
+  if (hour >= 11) return 'Shift Siang';
   return 'Shift Pagi';
 }
 
@@ -399,8 +399,12 @@ export interface ShiftCoverageSummary {
   siangNonManagerCount: number;
   pagiManagerCount: number;
   siangManagerCount: number;
+  pagiTotalCount: number;
+  siangTotalCount: number;
   fullCount: number;
   totalWorking: number;
+  requiredPerShift: number;
+  isCompactTeam: boolean;
   pagiOk: boolean;
   siangOk: boolean;
 }
@@ -415,14 +419,19 @@ export function computeShiftCoverageForDate(
   let siangManagerCount = 0;
   let fullCount = 0;
   let totalWorking = 0;
+  let activeTotal = 0;
+  let activeNonManagerTotal = 0;
 
   for (const emp of employees) {
     if (emp.active === false) continue;
+    activeTotal += 1;
+    const mgr = isManagerRole(emp.role);
+    if (!mgr) activeNonManagerTotal += 1;
+
     const sched = resolveEmployeeScheduleForDate(emp, dateKey);
     if (sched.status !== 'Masuk') continue;
     totalWorking += 1;
     const shift = normalizeScheduleShift(sched.shift);
-    const mgr = isManagerRole(emp.role);
     if (shift === 'Shift Full') {
       fullCount += 1;
       if (mgr) {
@@ -441,16 +450,29 @@ export function computeShiftCoverageForDate(
     }
   }
 
+  const pagiTotalCount = pagiNonManagerCount + pagiManagerCount;
+  const siangTotalCount = siangNonManagerCount + siangManagerCount;
+  const isCompactTeam = activeTotal < 7 || activeNonManagerTotal < 6;
+  const requiredPerShift = isCompactTeam ? 1 : MIN_NON_MANAGER_PER_SHIFT;
+
   return {
     dateKey,
     pagiNonManagerCount,
     siangNonManagerCount,
     pagiManagerCount,
     siangManagerCount,
+    pagiTotalCount,
+    siangTotalCount,
     fullCount,
     totalWorking,
-    pagiOk: pagiNonManagerCount >= MIN_NON_MANAGER_PER_SHIFT,
-    siangOk: siangNonManagerCount >= MIN_NON_MANAGER_PER_SHIFT,
+    requiredPerShift,
+    isCompactTeam,
+    pagiOk: isCompactTeam
+      ? pagiTotalCount >= 1
+      : pagiNonManagerCount >= MIN_NON_MANAGER_PER_SHIFT,
+    siangOk: isCompactTeam
+      ? siangTotalCount >= 1
+      : siangNonManagerCount >= MIN_NON_MANAGER_PER_SHIFT,
   };
 }
 
@@ -464,12 +486,16 @@ export function computeWeeklyShiftCoverageWarnings(
     const cov = computeShiftCoverageForDate(employees, col.dateKey);
     if (!cov.pagiOk) {
       warnings.push(
-        `${col.shortDay} (${col.dateLabel}) Shift Pagi hanya ${cov.pagiNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
+        cov.isCompactTeam
+          ? `${col.shortDay} (${col.dateLabel}) Shift Pagi (07:00–12:00) kosong`
+          : `${col.shortDay} (${col.dateLabel}) Shift Pagi hanya ${cov.pagiNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
       );
     }
     if (!cov.siangOk) {
       warnings.push(
-        `${col.shortDay} (${col.dateLabel}) Shift Siang hanya ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
+        cov.isCompactTeam
+          ? `${col.shortDay} (${col.dateLabel}) Shift Siang (12:00–17:00) kosong`
+          : `${col.shortDay} (${col.dateLabel}) Shift Siang hanya ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
       );
     }
   }
@@ -821,11 +847,10 @@ function pickMostFrequentShift(counts: Record<ScheduleShiftName, number>): Sched
 
 /**
  * Randomizes a fair, compliant weekly schedule for active employees:
- * - N >= 7: Every employee (including Manager) gets 2 off days, 6h shifts, and
- *   min. 2 non-Manager per shift (Pagi 07:00-13:00 & Siang 11:00-17:00+).
- * - N < 7: Adapts shifts to reach 17:00 WIB with max 8h/day (Pagi 8J / Siang 8J)
- *   whenever 2+ work on a day, or Shift Full (10h) ONLY on forced solo days,
- *   while balancing total weekly hours (target <= 40h/week).
+ * - N >= 7: Every employee (including Manager) gets 2 off days, 5h shifts, and
+ *   min. 2 non-Manager per shift (Pagi 07:00-12:00 & Siang 12:00-17:00).
+ * - N === 2: Both working -> 1 Shift Pagi (07:00-12:00) + 1 Shift Siang (12:00-17:00);
+ *   when 1 employee is off (2 off days/week each), the other runs Shift Full (07:00-17:00).
  */
 export function generateRandomizedWeeklySchedule(
   employees: Employee[],
@@ -881,9 +906,9 @@ export function generateRandomizedWeeklySchedule(
   };
 
   if (activeCount >= 7) {
-    summaryTitle = `Mode Formasi Lengkap (${activeCount} Karyawan · 6 Jam/Hari)`;
+    summaryTitle = `Mode Formasi Lengkap (${activeCount} Karyawan · Pagi 07–12 · Siang 12–17)`;
     summaryDetail =
-      'Setiap karyawan termasuk Manager mendapat tepat 2 hari libur/minggu, jam kerja 6 jam/hari (30 jam/minggu), serta minimal 2 non-Manager di Shift Pagi dan Shift Siang.';
+      'Setiap karyawan termasuk Manager mendapat tepat 2 hari libur/minggu, jam kerja 5 jam/hari (25 jam/minggu; Pagi 07:00–12:00 & Siang 12:00–17:00), serta minimal 2 non-Manager per shift.';
 
     const nonMgrIndices: number[] = [];
     const mgrIndices: number[] = [];
@@ -899,7 +924,6 @@ export function generateRandomizedWeeklySchedule(
       nonMgrOffSetByEmp.set(eIdx, new Set(nonMgrOffs[k]));
     });
 
-    // Assign managers 2 random off days
     const mgrOffs = assignDistinctOffDays(mgrIndices.length, 2, Math.max(1, mgrIndices.length));
     const mgrOffSetByEmp = new Map<number, Set<number>>();
     mgrIndices.forEach((eIdx, k) => {
@@ -908,7 +932,6 @@ export function generateRandomizedWeeklySchedule(
 
     for (const dayIdx of shuffleArray([0, 1, 2, 3, 4, 5, 6])) {
       const workingNonMgr = nonMgrIndices.filter((eIdx) => !nonMgrOffSetByEmp.get(eIdx)?.has(dayIdx));
-      // Target balanced Pagi/Siang split, guarantee >= 2 each whenever workingNonMgr >= 4
       const shuffledNonMgr = shuffleArray(workingNonMgr).sort(
         (a, b) => pagiCountTracker[a] - pagiCountTracker[b]
       );
@@ -924,7 +947,7 @@ export function generateRandomizedWeeklySchedule(
           eIdx,
           dayIdx,
           pos < pagiQuota ? 'Shift Pagi' : 'Shift Siang',
-          'Acak otomatis (6j · 2 libur)'
+          'Acak otomatis (5j · 2 libur)'
         );
       });
 
@@ -935,7 +958,7 @@ export function generateRandomizedWeeklySchedule(
           eIdx,
           dayIdx,
           assignPagi ? 'Shift Pagi' : 'Shift Siang',
-          'Acak otomatis (6j · 2 libur)'
+          'Acak otomatis (5j · 2 libur)'
         );
       }
     }
@@ -946,105 +969,56 @@ export function generateRandomizedWeeklySchedule(
       );
     }
   } else if (activeCount === 1) {
-    summaryTitle = 'Mode Darurat 1 Karyawan (Full 10 Jam · Maks. 40 Jam/Minggu)';
+    summaryTitle = 'Mode 1 Karyawan (Full Pagi & Siang 07:00–17:00 · Maks. 40 Jam/Minggu)';
     summaryDetail =
       'Hanya ada 1 karyawan aktif. Diberikan 4 hari Shift Full (07:00–17:00 WIB · 40 jam/minggu) dan 3 hari libur agar jam kerja tidak melebihi batas mingguan.';
     const pickedDays = shuffleArray([0, 1, 2, 3, 4, 5, 6]).slice(0, 4);
     for (const dayIdx of pickedDays) {
-      setWorkCell(0, dayIdx, 'Shift Full', 'Sendirian (Full 10j · batas 40j/mgg)');
+      setWorkCell(0, dayIdx, 'Shift Full', '1 Karyawan (Pagi+Siang 07:00–17:00)');
     }
     warnings.push(
-      'Dengan 1 karyawan aktif, 3 hari dalam seminggu tidak ter-cover (Off) untuk menjaga batas 40 jam/minggu. Disarankan menambah minimal 1–2 karyawan.'
+      'Dengan 1 karyawan aktif, 3 hari dalam seminggu tidak ter-cover (Off) untuk menjaga batas 40 jam/minggu.'
     );
   } else if (activeCount === 2) {
-    summaryTitle = 'Mode Adaptif 2 Karyawan (Full 10 Jam + 1 Hari Serah Terima)';
+    summaryTitle = 'Mode 2 Karyawan (Pagi 07–12 · Siang 12–17 · Libur = 1 Karyawan Full)';
     summaryDetail =
-      'Karena tim hanya 2 orang, 6 hari dijalankan Shift Full (07:00–17:00 WIB · 10 jam) secara bergantian dan 1 hari berdua memakai shift 8 jam (07:00–15:00 & 09:00–17:00). Total tepat 38 jam/minggu & 3 hari libur per orang.';
+      'Saat keduanya masuk (3 hari): 1 karyawan Shift Pagi (07:00–12:00 WIB) & 1 karyawan Shift Siang (12:00–17:00 WIB). Saat 1 karyawan libur (2 hari libur bergantian), rekan yang masuk bertugas Shift Pagi & Siang sekaligus (Shift Full 07:00–17:00). Total 35 jam/minggu per orang & toko buka penuh 7 hari.';
     const dayOrder = shuffleArray([0, 1, 2, 3, 4, 5, 6]);
-    const overlapDay = dayOrder[0];
-    const soloDays = dayOrder.slice(1); // 6 days -> 3 each
+    const emp0SoloDays = [dayOrder[0], dayOrder[1]]; // emp 1 libur -> emp 0 Full Pagi+Siang
+    const emp1SoloDays = [dayOrder[2], dayOrder[3]]; // emp 0 libur -> emp 1 Full Pagi+Siang
+    const bothWorkDays = dayOrder.slice(4); // 3 days -> 1 Pagi (07-12) + 1 Siang (12-17)
 
-    const empOrder = shuffleArray([0, 1]);
-    soloDays.forEach((dIdx, k) => {
-      setWorkCell(empOrder[k % 2], dIdx, 'Shift Full', 'Sendirian (Full 10j · 38j/mgg)');
+    for (const dIdx of emp0SoloDays) {
+      setWorkCell(0, dIdx, 'Shift Full', 'Rekan libur · Pagi+Siang (07:00–17:00)');
+    }
+    for (const dIdx of emp1SoloDays) {
+      setWorkCell(1, dIdx, 'Shift Full', 'Rekan libur · Pagi+Siang (07:00–17:00)');
+    }
+
+    const startWithEmp0Pagi = Math.random() < 0.5;
+    bothWorkDays.forEach((dIdx, idx) => {
+      const emp0Pagi = idx % 2 === 0 ? startWithEmp0Pagi : !startWithEmp0Pagi;
+      setWorkCell(
+        0,
+        dIdx,
+        emp0Pagi ? 'Shift Pagi' : 'Shift Siang',
+        emp0Pagi ? 'Shift Pagi (07:00–12:00)' : 'Shift Siang (12:00–17:00)'
+      );
+      setWorkCell(
+        1,
+        dIdx,
+        emp0Pagi ? 'Shift Siang' : 'Shift Pagi',
+        emp0Pagi ? 'Shift Siang (12:00–17:00)' : 'Shift Pagi (07:00–12:00)'
+      );
     });
-    const overlapOrder = shuffleArray([0, 1]);
-    setWorkCell(overlapOrder[0], overlapDay, 'Shift Pagi 8J', 'Serah terima 8j (s.d. 15:00)');
-    setWorkCell(overlapOrder[1], overlapDay, 'Shift Siang 8J', 'Serah terima 8j (s.d. 17:00)');
-    warnings.push(
-      'Tim berjumlah 2 orang: 6 hari wajib dijalani sendirian (Shift Full 10 jam/hari), namun jam kerja mingguan tetap seimbang 38 jam/orang.'
-    );
-  } else if (activeCount === 3 || activeCount === 4 || activeCount === 5) {
-    const labelMap: Record<number, string> = {
-      3: '6 hari berdua (Pagi 8J + Siang 8J) & 1 hari bertiga (8J/8J/6J) · ±38–40 jam/minggu & 2 libur/orang.',
-      4: '6 hari bertiga (8J/8J/6J) & 1 hari berdua (Pagi 8J + Siang 8J) · ±34–38 jam/minggu & 2 libur/orang.',
-      5: '4 hari berempat (6J) & 3 hari bertiga (8J/8J/6J) · ±32–34 jam/minggu & 2 libur/orang.',
-    };
-    summaryTitle = `Mode Adaptif ${activeCount} Karyawan (Maks. 8 Jam · Buka s.d. 17:00 WIB)`;
-    summaryDetail = labelMap[activeCount];
+  } else {
+    // activeCount 3..6: 2 libur/orang; saat hari hanya 1 yang masuk -> Shift Full (07-17), jika >= 2 -> Pagi (07-12) & Siang (12-17)
+    summaryTitle = `Mode ${activeCount} Karyawan (Pagi 07–12 · Siang 12–17 · 2 Hari Libur)`;
+    summaryDetail =
+      'Setiap karyawan mendapat 2 hari libur/minggu dengan jadwal Shift Pagi (07:00–12:00) dan Shift Siang (12:00–17:00). Jika pada suatu hari hanya 1 orang bertugas karena rekan libur, otomatis diisi Shift Full (07:00–17:00).';
 
     const maxOffPerDay = Math.max(1, activeCount - 2);
     const offs = assignDistinctOffDays(activeCount, 2, maxOffPerDay);
-    const offSetByEmp = offs.map((arr) => new Set(arr));
-
-    for (const dayIdx of shuffleArray([0, 1, 2, 3, 4, 5, 6])) {
-      const working = [];
-      for (let eIdx = 0; eIdx < activeCount; eIdx += 1) {
-        if (!offSetByEmp[eIdx].has(dayIdx)) working.push(eIdx);
-      }
-
-      if (working.length === 1) {
-        setWorkCell(working[0], dayIdx, 'Shift Full', 'Sendirian (Full 10j · adaptif)');
-        warnings.push(
-          `${weekColumns[dayIdx].shortDay} hanya 1 karyawan bertugas sehingga disesuaikan ke Shift Full (07:00–17:00).`
-        );
-      } else if (working.length === 2) {
-        const ordered = shuffleArray(working).sort(
-          (a, b) => pagiCountTracker[a] - pagiCountTracker[b]
-        );
-        setWorkCell(ordered[0], dayIdx, 'Shift Pagi 8J', 'Adaptif 8j (07:00–15:00)');
-        setWorkCell(ordered[1], dayIdx, 'Shift Siang 8J', 'Adaptif 8j (09:00–17:00)');
-      } else if (working.length === 3) {
-        // Assign two lowest-hour employees to 8J shifts and the highest-hour employee to 6J shift
-        const byHours = shuffleArray(working).sort(
-          (a, b) => totalHoursTracker[a] - totalHoursTracker[b]
-        );
-        const pair8 = shuffleArray([byHours[0], byHours[1]]).sort(
-          (a, b) => pagiCountTracker[a] - pagiCountTracker[b]
-        );
-        const third6 = byHours[2];
-        setWorkCell(pair8[0], dayIdx, 'Shift Pagi 8J', 'Adaptif 8j (07:00–15:00)');
-        setWorkCell(pair8[1], dayIdx, 'Shift Siang 8J', 'Adaptif 8j (09:00–17:00)');
-        const thirdShift: ScheduleShiftName =
-          pagiCountTracker[third6] <= 2 ? 'Shift Pagi' : 'Shift Siang';
-        setWorkCell(third6, dayIdx, thirdShift, 'Adaptif 6j (penyeimbang jam)');
-      } else {
-        // 4+ employees working: clean 6h shifts
-        const ordered = shuffleArray(working).sort(
-          (a, b) => pagiCountTracker[a] - pagiCountTracker[b]
-        );
-        const pagiQuota = Math.max(2, Math.floor(ordered.length / 2));
-        ordered.forEach((eIdx, pos) => {
-          setWorkCell(
-            eIdx,
-            dayIdx,
-            pos < pagiQuota ? 'Shift Pagi' : 'Shift Siang',
-            'Adaptif 6j (min. 2/shift)'
-          );
-        });
-      }
-    }
-
-    warnings.push(
-      `Karena jumlah tim ${activeCount} orang (< 7), sebagian hari memakai shift 8 jam (07:00–15:00 & 09:00–17:00) agar gerai tetap beroperasi penuh sampai jam 17:00 WIB.`
-    );
-  } else {
-    // activeCount === 6
-    summaryTitle = 'Mode Adaptif 6 Karyawan (6 Jam/Hari · 2 Hari Libur)';
-    summaryDetail =
-      'Setiap karyawan mendapat 2 hari libur/minggu dengan jam kerja 6 jam/hari (30 jam/minggu). Setiap hari ada 4–5 orang bertugas (minimal 2 Pagi & 2 Siang).';
-
-    const offs = assignDistinctOffDays(activeCount, 2, 2);
     const offSetByEmp = offs.map((arr) => new Set(arr));
 
     for (const dayIdx of shuffleArray([0, 1, 2, 3, 4, 5, 6])) {
@@ -1052,28 +1026,28 @@ export function generateRandomizedWeeklySchedule(
       for (let eIdx = 0; eIdx < activeCount; eIdx += 1) {
         if (!offSetByEmp[eIdx].has(dayIdx)) working.push(eIdx);
       }
-      const ordered = shuffleArray(working).sort(
-        (a, b) => pagiCountTracker[a] - pagiCountTracker[b]
-      );
-      let pagiQuota = Math.floor(ordered.length / 2);
-      if (ordered.length % 2 === 1 && Math.random() < 0.5) pagiQuota += 1;
-      if (ordered.length >= 4) {
-        pagiQuota = Math.max(2, Math.min(ordered.length - 2, pagiQuota));
-      }
-      ordered.forEach((eIdx, pos) => {
-        setWorkCell(
-          eIdx,
-          dayIdx,
-          pos < pagiQuota ? 'Shift Pagi' : 'Shift Siang',
-          'Acak adaptif (6j · 2 libur)'
+
+      if (working.length === 1) {
+        setWorkCell(working[0], dayIdx, 'Shift Full', 'Rekan libur · Pagi+Siang (07:00–17:00)');
+        warnings.push(
+          `${weekColumns[dayIdx].shortDay} hanya 1 karyawan bertugas sehingga dijalankan Shift Full (07:00–17:00).`
         );
-      });
-    }
-    const mgrCount = activeEmployees.filter((e) => isManagerRole(e.role)).length;
-    if (mgrCount > 0) {
-      warnings.push(
-        `Total tim 6 orang (termasuk ${mgrCount} Manager): pada beberapa shift Manager turut membantu menutup kuota minimal 2 orang.`
-      );
+      } else if (working.length >= 2) {
+        const ordered = shuffleArray(working).sort(
+          (a, b) => pagiCountTracker[a] - pagiCountTracker[b]
+        );
+        let pagiQuota = Math.floor(ordered.length / 2);
+        if (ordered.length % 2 === 1 && Math.random() < 0.5) pagiQuota += 1;
+        pagiQuota = Math.max(1, Math.min(ordered.length - 1, pagiQuota));
+        ordered.forEach((eIdx, pos) => {
+          setWorkCell(
+            eIdx,
+            dayIdx,
+            pos < pagiQuota ? 'Shift Pagi' : 'Shift Siang',
+            pos < pagiQuota ? 'Shift Pagi (07:00–12:00)' : 'Shift Siang (12:00–17:00)'
+          );
+        });
+      }
     }
   }
 
@@ -1385,12 +1359,16 @@ export function computeEmployeeScheduleSwap(
     const label = formatShortDateId(dk);
     if (!cov.pagiOk) {
       coverageWarnings.push(
-        `${label}: Shift Pagi ${cov.pagiNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
+        cov.isCompactTeam
+          ? `${label}: Shift Pagi (07:00–12:00) belum ada petugas`
+          : `${label}: Shift Pagi ${cov.pagiNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
       );
     }
     if (!cov.siangOk) {
       coverageWarnings.push(
-        `${label}: Shift Siang ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
+        cov.isCompactTeam
+          ? `${label}: Shift Siang (12:00–17:00) belum ada petugas`
+          : `${label}: Shift Siang ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT})`
       );
     }
   }

@@ -25,8 +25,10 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraReqIdRef = useRef(0);
 
   const stopStream = useCallback(() => {
+    cameraReqIdRef.current += 1;
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         try {
@@ -50,6 +52,7 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
         return;
       }
       stopStream();
+      const reqId = cameraReqIdRef.current;
       setCamError('');
       setStarting(true);
       try {
@@ -61,20 +64,40 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
           },
           audio: false,
         });
+        // If modal closed or user flipped camera while awaiting permission, release stream immediately
+        if (reqId !== cameraReqIdRef.current) {
+          for (const track of stream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          await videoRef.current.play();
+          try {
+            await videoRef.current.play();
+          } catch {
+            // Safari/iOS may reject play() with AbortError during rapid switching; video autoPlay handles it
+          }
         }
-        setStreaming(true);
+        if (reqId === cameraReqIdRef.current) {
+          setStreaming(true);
+        }
       } catch (err) {
+        if (reqId !== cameraReqIdRef.current) return;
         const msg =
           err instanceof Error && err.name === 'NotAllowedError'
             ? 'Izin kamera ditolak. Izinkan akses kamera di browser atau gunakan Upload / Kamera HP.'
             : 'Tidak dapat membuka kamera langsung. Pastikan perangkat memiliki kamera atau gunakan Upload.';
         setCamError(msg);
       } finally {
-        setStarting(false);
+        if (reqId === cameraReqIdRef.current) {
+          setStarting(false);
+        }
       }
     },
     [stopStream]
@@ -169,9 +192,9 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
 
           {streaming && (
             <>
-              <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-1 text-[10px] font-bold text-white tracking-wide">
-                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                KAMERA {docType}
+              <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-red-700/90 px-2.5 py-1 text-[10px] font-bold text-white tracking-wide">
+                <span className="w-2 h-2 rounded-full bg-white" />
+                Kamera {docType}
               </div>
               <div className="absolute inset-5 sm:inset-7 rounded-xl border-2 border-dashed border-white/75 pointer-events-none" />
               <div className="absolute inset-x-3 bottom-2.5 text-center pointer-events-none">

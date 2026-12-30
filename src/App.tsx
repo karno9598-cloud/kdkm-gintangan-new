@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ActiveShift,
   AdminRequest,
   AppState,
   AttendanceRecord,
@@ -34,11 +35,14 @@ import type {
   GasConfig,
   GoodsReceipt,
   LoginLog,
+  ReportAiAnalysis,
   ReportArchive,
+  ReportExportStatus,
   Role,
   SarprasItem,
   ScheduleDayStatus,
   ScheduleSwapScope,
+  ShiftRecord,
   ShiftSettings,
   StockLog,
   SubsidyRecord,
@@ -49,8 +53,17 @@ import type {
   VehicleLog,
 } from './types';
 import { createDefaultState, normalizeState } from './lib/defaultData';
-import { getStoredGasConfig, getStoredState, saveStoredGasConfig, saveStoredState } from './lib/idb';
 import {
+  getDeviceSession,
+  getStoredGasConfig,
+  getStoredState,
+  saveDeviceSession,
+  saveStoredGasConfig,
+  saveStoredState,
+} from './lib/idb';
+import {
+  cleanFileName,
+  copyToClipboard,
   formatDateTimeID,
   formatRp,
   genIdempotencyKey,
@@ -62,21 +75,39 @@ import {
   triggerDownloadBlob,
 } from './lib/format';
 import { checkSubsidyQuotaRule, getSubsidyUsageForKK } from './lib/subsidyRules';
-import { downloadImagesZIP, exportAllToExcel } from './lib/reports';
+import {
+  buildReportAiMetrics,
+  computeComprehensiveReportData,
+  downloadImagesZIP,
+  exportAllToExcel,
+  exportExecutiveReportToExcel,
+  getLastCompletedPeriodRef,
+  type ComprehensiveReportData,
+  type ReportPeriod,
+} from './lib/reports';
+import { exportExecutiveReportToPdf } from './lib/executiveReportPdf';
 import { countPendingSync, pullCloudViaProxy, pushCloudViaProxy } from './lib/gasSync';
 import {
+  adminForceCloseShift,
+  adminForceLogoutAccount,
   buildPendingLivePayload,
+  claimAccountSession,
   fetchLivePing,
   fetchLiveState,
+  getDeviceLabel,
+  getOrCreateDeviceId,
   getOrCreateLiveClientId,
   hasPendingItemsForLive,
   mergeRemoteIntoLocalState,
+  normalizeAccountKey,
   publishLiveDelta,
+  releaseAccountSession,
   updateLivePresence,
   type LiveConnectionStatus,
   type LiveOnlineUser,
   type LivePublishFlags,
   type LiveServerEnvelope,
+  type PublicAccountSession,
 } from './lib/liveSync';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -85,6 +116,7 @@ import {
   type PortalAttendanceReceipt,
   type PortalAttendanceType,
   type PortalLoginPayload,
+  type PortalLoginResult,
 } from './components/PortalLoginGate';
 import {
   computeEmployeeScheduleSwap,
@@ -108,6 +140,27 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { PhotoModal } from './components/PhotoModal';
 import { Modal } from './components/Modal';
 import type { EmployeeDossierPatch } from './components/EmployeeDossierModal';
+import {
+  WhatsAppReportModal,
+  type WaReportTarget,
+} from './components/WhatsAppReportModal';
+import {
+  buildAttendanceWaCaption,
+  buildCloseShiftWaCaption,
+  buildGoodsReceiptWaCaption,
+  buildWaCollageDataUrl,
+  countEmployeeWorkDays,
+  DEFAULT_WA_BRANCH_LABEL,
+  DEFAULT_WA_BRANCH_SLUG,
+  DEFAULT_WA_CC_TAGS,
+  fetchTelegramStatus,
+  findStartDateForWorkDaysCount,
+  resolveWaCcTags,
+  resolveWaManagerName,
+  sendTelegramReport,
+  shareToWhatsAppNative,
+  type TelegramGatewayStatus,
+} from './lib/whatsappReport';
 import { DashboardView } from './views/DashboardView';
 import { POSView } from './views/POSView';
 import { SimpanPinjamView } from './views/SimpanPinjamView';
@@ -177,7 +230,7 @@ const NAV_ITEMS: NavItem[] = [
     id: 'absensi',
     label: 'Absensi & Jadwal',
     short: 'Jadwal',
-    desc: 'Jadwal 6 jam, request admin, dan log absensi otomatis portal (khusus Admin)',
+    desc: 'Jadwal shift (Pagi 07–12, Siang 12–17), request admin, dan log absensi portal',
     group: 'Utama',
     roles: ['admin', 'kasir', 'pengawas'],
     icon: MapPin,
@@ -288,8 +341,11 @@ export default function App() {
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'connecting'
   );
   const [onlineUsers, setOnlineUsers] = useState<LiveOnlineUser[]>([]);
+  const [activeSessions, setActiveSessions] = useState<PublicAccountSession[]>([]);
 
   const [receipt, setReceipt] = useState<{ title: string; content: string } | null>(null);
+  const [waReportTarget, setWaReportTarget] = useState<WaReportTarget | null>(null);
+  const [telegramDefaultCc, setTelegramDefaultCc] = useState('');
   const [photoPreview, setPhotoPreview] = useState<{ src: string; title: string } | null>(null);
   const [printContent, setPrintContent] = useState('');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
@@ -299,6 +355,10 @@ export default function App() {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const roleRef = useRef(role);
+  roleRef.current = role;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const gasConfigRef = useRef(gasConfig);
   gasConfigRef.current = gasConfig;
   const adminTokenRef = useRef(adminToken);
@@ -306,8 +366,18 @@ export default function App() {
   const autoSyncInFlightRef = useRef(false);
   const autoSyncTimerRef = useRef<number | null>(null);
   const liveClientIdRef = useRef<string>(getOrCreateLiveClientId());
+  const deviceIdRef = useRef<string>(getOrCreateDeviceId());
+  const sessionTokenRef = useRef<string>('');
   const liveVersionRef = useRef<number>(0);
   const liveBootIdRef = useRef<string>('');
+  const telegramStatusRef = useRef<TelegramGatewayStatus | null>(null);
+  const autoExportAttemptedKeyRef = useRef<string>('');
+  const [reportExportStatus, setReportExportStatus] = useState<ReportExportStatus>({
+    autoExportEnabled: { mingguan: true, bulanan: true, tahunan: true },
+    exportedPeriods: {},
+  });
+  const [reportExportStatusLoaded, setReportExportStatusLoaded] = useState(false);
+  const [autoExportRunning, setAutoExportRunning] = useState(false);
 
   const isAdminAuthenticated = Boolean(adminToken) && role === 'admin';
   const permissions = useMemo(
@@ -315,6 +385,9 @@ export default function App() {
     [state.activeLogin?.position, role, isAdminAuthenticated]
   );
   const readOnly = permissions.isReadOnly;
+  const mustCloseShiftToExit = Boolean(
+    state.activeShift && permissions.canUseShiftQuickActions && !readOnly
+  );
 
   const notify = useCallback(
     (message: string, type: ToastMessage['type'] = 'success') => {
@@ -325,6 +398,97 @@ export default function App() {
       }, 3400);
     },
     []
+  );
+
+  const clearLocalSessionAfterForceEvent = useCallback(
+    (reason: string, options?: { closedShiftRecord?: ShiftRecord; presetCheckOut?: boolean }) => {
+      const current = stateRef.current;
+      const prevLogin = current.activeLogin;
+      const nextShifts = options?.closedShiftRecord
+        ? [
+            options.closedShiftRecord,
+            ...current.shifts.filter((s) => s.id !== options.closedShiftRecord?.id),
+          ]
+        : current.shifts;
+      const nextState: AppState = {
+        ...current,
+        activeLogin: null,
+        ...(options?.closedShiftRecord ? { activeShift: null, shifts: nextShifts } : {}),
+      };
+      sessionTokenRef.current = '';
+      stateRef.current = nextState;
+      setState(nextState);
+      saveDeviceSession(null);
+      void saveStoredState(nextState);
+      setActiveTab('dashboard');
+      setLiveMonitorOpen(false);
+      setPortalDefaultMode(options?.presetCheckOut ? 'Pulang' : 'Masuk');
+      if (prevLogin?.name) {
+        setPortalDefaultName(prevLogin.name);
+      }
+      const activeAdminToken = adminTokenRef.current;
+      if (activeAdminToken) {
+        setAdminToken(null);
+        adminTokenRef.current = null;
+        setAdminUsername(null);
+        void fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${activeAdminToken}` },
+        }).catch(() => {});
+      }
+      setRole('kasir');
+      void updateLivePresence({
+        clientId: liveClientIdRef.current,
+        userName: 'Portal Login',
+        position: '-',
+        shift: '-',
+      });
+      notify(reason, 'warning');
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    void fetchTelegramStatus().then((st) => {
+      if (st) {
+        telegramStatusRef.current = st;
+        if (st.defaultCcTags) setTelegramDefaultCc(st.defaultCcTags);
+      }
+    });
+  }, []);
+
+  const triggerAutoTelegramReport = useCallback(
+    async (params: {
+      reportKind: 'attendance' | 'close-shift' | 'goods-receipt';
+      caption: string;
+      images: Array<{ dataUrl: string; fileName: string }>;
+      label: string;
+    }) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const status = telegramStatusRef.current ?? (await fetchTelegramStatus());
+      if (status) telegramStatusRef.current = status;
+      const ready = Boolean(
+        status?.configured &&
+          (params.reportKind === 'close-shift'
+            ? status.hasCloseShiftGroup
+            : params.reportKind === 'goods-receipt'
+              ? status.hasGoodsReceiptGroup
+              : status.hasAbsenGroup)
+      );
+      if (!ready) return;
+
+      const res = await sendTelegramReport({
+        reportKind: params.reportKind,
+        caption: params.caption,
+        images: params.images,
+      });
+      if (res.ok) {
+        notify(`${params.label} & foto bukti terkirim otomatis ke grup Telegram.`, 'success');
+      } else {
+        notify(res.error || `Gagal kirim otomatis ${params.label} ke Telegram.`, 'warning');
+      }
+    },
+    [notify]
   );
 
   const formatWibShort = useCallback((iso?: string) => {
@@ -386,8 +550,14 @@ export default function App() {
       if (typeof hasToken === 'boolean') setHasServerGasToken(hasToken);
       if (typeof sharedUrl !== 'string') return;
       const normalized = sharedUrl.trim();
-      if (normalized === gasConfigRef.current.url.trim()) return;
-      const nextCfg = { ...gasConfigRef.current, url: normalized };
+      const nextAutoSync = Boolean(normalized);
+      if (
+        normalized === gasConfigRef.current.url.trim() &&
+        gasConfigRef.current.autoSync === nextAutoSync
+      ) {
+        return;
+      }
+      const nextCfg = { ...gasConfigRef.current, url: normalized, autoSync: nextAutoSync };
       gasConfigRef.current = nextCfg;
       setGasConfig(nextCfg);
       await saveStoredGasConfig(nextCfg);
@@ -401,17 +571,95 @@ export default function App() {
     Promise.all([
       getStoredState(),
       getStoredGasConfig(),
-      fetch('/api/auth/status')
-        .then((r) => r.json())
-        .catch(() => null),
+      new Promise<Record<string, unknown> | null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), 4000);
+        fetch('/api/auth/status')
+          .then((r) => r.json())
+          .then((data) => {
+            clearTimeout(timer);
+            resolve(data as Record<string, unknown>);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            resolve(null);
+          });
+      }),
       fetchLiveState(),
-    ]).then(([storedState, storedGas, authStatus, liveEnvelope]) => {
+      new Promise<{
+        ok?: boolean;
+        sharedGasUrl?: string;
+        source?: 'env' | 'admin' | 'none';
+        hasServerToken?: boolean;
+      } | null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), 4000);
+        fetch('/api/cloud/status')
+          .then((r) => r.json())
+          .then((data) => {
+            clearTimeout(timer);
+            resolve(data);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            resolve(null);
+          });
+      }),
+    ]).then(([storedState, storedGas, authStatus, liveEnvelope, cloudStatus]) => {
       if (!active) return;
+      const deviceSession = getDeviceSession();
+      if (deviceSession?.sessionToken) {
+        sessionTokenRef.current = deviceSession.sessionToken;
+      }
+      const normalizedStored = storedState ? normalizeState(storedState) : createDefaultState();
+      let restoredLogin = normalizedStored.activeLogin || deviceSession?.activeLogin || null;
+      if (restoredLogin && !restoredLogin.photo) {
+        const matchedLog = normalizedStored.loginLogs.find((l) => l.id === restoredLogin?.id);
+        if (matchedLog?.photo) {
+          restoredLogin = { ...restoredLogin, photo: matchedLog.photo };
+        }
+      }
       let baseState: AppState = {
-        ...(storedState ? normalizeState(storedState) : createDefaultState()),
-        activeLogin: null,
+        ...normalizedStored,
+        activeLogin: restoredLogin,
       };
       if (!storedState) {
+        void saveStoredState(baseState);
+      }
+
+      const cleanLaunchKey = 'kdkmp_clean_launch_v1';
+      let needsCleanLaunch = false;
+      try {
+        needsCleanLaunch = localStorage.getItem(cleanLaunchKey) !== '1';
+      } catch {
+        needsCleanLaunch = false;
+      }
+
+      if (needsCleanLaunch) {
+        sessionTokenRef.current = '';
+        saveDeviceSession(null);
+        baseState = {
+          ...baseState,
+          cashBooks: { retail: 1250000, simpin: 3400000, subsidi: 450000 },
+          loans: [],
+          transactions: [],
+          subsidyRecords: [],
+          attendance: [],
+          stockLogs: [],
+          goodsReceipts: [],
+          vehicleLogs: [],
+          activeShift: null,
+          shifts: [],
+          activeLogin: null,
+          loginLogs: [],
+          cashLogs: [],
+          auditLogs: [],
+          reportArchives: [],
+          adminRequests: [],
+        };
+        try {
+          localStorage.setItem(cleanLaunchKey, '1');
+        } catch {
+          // ignore storage quota errors
+        }
         void saveStoredState(baseState);
       }
 
@@ -422,16 +670,42 @@ export default function App() {
         if (Array.isArray(liveEnvelope.onlineUsers)) {
           setOnlineUsers(liveEnvelope.onlineUsers);
         }
+        if (Array.isArray(liveEnvelope.activeSessions)) {
+          setActiveSessions(liveEnvelope.activeSessions);
+        }
         if (liveEnvelope.initialized && liveEnvelope.version > 0 && liveEnvelope.state) {
           liveVersionRef.current = liveEnvelope.version;
-          const hadPending = hasPendingItemsForLive(baseState);
+          const hadPending = !needsCleanLaunch && hasPendingItemsForLive(baseState);
           baseState = mergeRemoteIntoLocalState(baseState, liveEnvelope.state, {
             deletedSarprasIds: liveEnvelope.deletedSarprasIds,
             deletedVehicleIds: liveEnvelope.deletedVehicleIds,
             deletedEmployeeIds: liveEnvelope.deletedEmployeeIds,
             deletedArchiveIds: liveEnvelope.deletedArchiveIds,
             deletedRequestIds: liveEnvelope.deletedRequestIds,
+            ...(needsCleanLaunch ? { isReset: true } : {}),
           });
+          if (needsCleanLaunch) {
+            baseState = {
+              ...baseState,
+              cashBooks: { retail: 1250000, simpin: 3400000, subsidi: 450000 },
+              loans: [],
+              transactions: [],
+              subsidyRecords: [],
+              attendance: [],
+              stockLogs: [],
+              goodsReceipts: [],
+              vehicleLogs: [],
+              activeShift: null,
+              shifts: [],
+              activeLogin: null,
+              loginLogs: [],
+              cashLogs: [],
+              auditLogs: [],
+              reportArchives: [],
+              adminRequests: [],
+            };
+            void saveStoredState(baseState);
+          }
           setLiveTimeLabel(formatWibShort(liveEnvelope.updatedAt));
           if (hadPending && navigator.onLine) {
             void publishLiveDelta({
@@ -468,24 +742,264 @@ export default function App() {
         }
       }
 
+      try {
+        const rosterResetKey = 'kdkmp_roster_reset_ghozainul_rizki_v1';
+        if (localStorage.getItem(rosterResetKey) !== '1') {
+          const remoteTargetEmps = Array.isArray(liveEnvelope?.state?.employees)
+            ? liveEnvelope.state.employees.filter(
+                (emp) => emp.id === 'EMP-MGR-01' || emp.id === 'EMP-ASM-01'
+              )
+            : [];
+          baseState = {
+            ...baseState,
+            employees:
+              remoteTargetEmps.length > 0 ? remoteTargetEmps : createDefaultState().employees,
+            attendance: baseState.attendance.filter((a) => a.id !== 'ATT-001'),
+          };
+          localStorage.setItem(rosterResetKey, '1');
+          void saveStoredState(baseState);
+        }
+
+        const workDayBackfillKey = 'kdkmp_asm_workday32_v1';
+        const needsWorkDayBackfill =
+          localStorage.getItem(workDayBackfillKey) !== '1' ||
+          baseState.employees.some(
+            (emp) =>
+              (emp.id === 'EMP-ASM-01' || emp.role === 'Assistant Manager') &&
+              !emp.tanggalMulaiKerja
+          );
+        if (needsWorkDayBackfill) {
+          let changedWorkDay = false;
+          const nextEmployees = baseState.employees.map((emp) => {
+            if (emp.id === 'EMP-ASM-01' || emp.role === 'Assistant Manager') {
+              const targetStart = findStartDateForWorkDaysCount(emp, '2026-12-29', 32);
+              if (
+                (!emp.tanggalMulaiKerja || localStorage.getItem(workDayBackfillKey) !== '1') &&
+                emp.tanggalMulaiKerja !== targetStart
+              ) {
+                changedWorkDay = true;
+                return { ...emp, tanggalMulaiKerja: targetStart, syncStatus: 'pending' as const };
+              }
+            } else if ((emp.id === 'EMP-MGR-01' || emp.role === 'Manager') && !emp.tanggalMulaiKerja) {
+              changedWorkDay = true;
+              return { ...emp, tanggalMulaiKerja: '2026-12-29', syncStatus: 'pending' as const };
+            }
+            return emp;
+          });
+          localStorage.setItem(workDayBackfillKey, '1');
+          if (changedWorkDay) {
+            baseState = { ...baseState, employees: nextEmployees };
+            void saveStoredState(baseState);
+          }
+        }
+
+        const waCcPlainKey = 'kdkmp_wa_cc_plaintext_v1';
+        if (localStorage.getItem(waCcPlainKey) !== '1') {
+          baseState = {
+            ...baseState,
+            shiftSettings: {
+              ...baseState.shiftSettings,
+              waCcTags: DEFAULT_WA_CC_TAGS,
+            },
+          };
+          localStorage.setItem(waCcPlainKey, '1');
+          void saveStoredState(baseState);
+        }
+
+        const renameRinaKey = 'kdkmp_rename_rina_to_manager_v1';
+        const hasRinaInState = (st: AppState): boolean => {
+          const rx = /\brina\s+wulandari\b/i;
+          return (
+            Boolean(st.activeLogin?.name && rx.test(st.activeLogin.name)) ||
+            Boolean(st.activeShift?.openedBy && rx.test(st.activeShift.openedBy)) ||
+            st.transactions.some((t) => rx.test(t.cashier || '')) ||
+            st.attendance.some((a) => rx.test(a.employeeName || '')) ||
+            st.loginLogs.some((l) => rx.test(l.name || '')) ||
+            st.shifts.some((s) => rx.test(s.cashier || '')) ||
+            st.auditLogs.some((a) => rx.test(a.userName || '') || rx.test(a.detail || ''))
+          );
+        };
+        if (localStorage.getItem(renameRinaKey) !== '1' || hasRinaInState(baseState)) {
+          const managerEmp = baseState.employees.find(
+            (emp) => emp.id === 'EMP-MGR-01' || emp.role === 'Manager'
+          );
+          const managerName = managerEmp?.name?.trim() || 'Moh. Ghozainul Ilmi';
+          const rinaRx = /\brina\s+wulandari\b/gi;
+          let renamedAny = false;
+          const replaceRina = (val: string | undefined): string => {
+            if (!val) return '';
+            const replaced = val.replace(rinaRx, managerName);
+            if (replaced !== val) renamedAny = true;
+            return replaced;
+          };
+
+          const nextActiveLogin = baseState.activeLogin
+            ? {
+                ...baseState.activeLogin,
+                name: replaceRina(baseState.activeLogin.name),
+              }
+            : null;
+          const nextActiveShift = baseState.activeShift
+            ? {
+                ...baseState.activeShift,
+                openedBy: replaceRina(baseState.activeShift.openedBy),
+              }
+            : null;
+          const nextTransactions = baseState.transactions.map((t) => {
+            const cashier = replaceRina(t.cashier);
+            return cashier !== t.cashier ? { ...t, cashier, syncStatus: 'pending' as const } : t;
+          });
+          const nextAttendance = baseState.attendance.map((a) => {
+            const employeeName = replaceRina(a.employeeName);
+            return employeeName !== a.employeeName
+              ? { ...a, employeeName, syncStatus: 'pending' as const }
+              : a;
+          });
+          const nextLoginLogs = baseState.loginLogs.map((l) => {
+            const name = replaceRina(l.name);
+            return name !== l.name ? { ...l, name, syncStatus: 'pending' as const } : l;
+          });
+          const nextShifts = baseState.shifts.map((s) => {
+            const cashier = replaceRina(s.cashier);
+            return cashier !== s.cashier ? { ...s, cashier, syncStatus: 'pending' as const } : s;
+          });
+          const nextAuditLogs = baseState.auditLogs.map((a) => {
+            const userName = a.userName ? replaceRina(a.userName) : a.userName;
+            const detail = replaceRina(a.detail);
+            return userName !== a.userName || detail !== a.detail
+              ? { ...a, userName, detail, syncStatus: 'pending' as const }
+              : a;
+          });
+          const savedLastName = localStorage.getItem('kdkmp_last_employee_name') || '';
+          if (/\brina\s+wulandari\b/i.test(savedLastName)) {
+            localStorage.setItem('kdkmp_last_employee_name', managerName);
+          }
+
+          localStorage.setItem(renameRinaKey, '1');
+          if (renamedAny) {
+            baseState = {
+              ...baseState,
+              activeLogin: nextActiveLogin,
+              activeShift:
+                nextActiveShift && nextActiveShift.openedBy !== baseState.activeShift?.openedBy
+                  ? { ...nextActiveShift, syncStatus: 'pending' as const }
+                  : nextActiveShift,
+              transactions: nextTransactions,
+              attendance: nextAttendance,
+              loginLogs: nextLoginLogs,
+              shifts: nextShifts,
+              auditLogs: nextAuditLogs,
+            };
+            void saveStoredState(baseState);
+          }
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      if (baseState.activeLogin && !baseState.activeLogin.photo) {
+        const mergedLog = baseState.loginLogs.find((l) => l.id === baseState.activeLogin?.id);
+        if (mergedLog?.photo) {
+          baseState = {
+            ...baseState,
+            activeLogin: { ...baseState.activeLogin, photo: mergedLog.photo },
+          };
+        }
+      }
+
       stateRef.current = baseState;
       setState(baseState);
+
+      if (baseState.activeLogin) {
+        const restoredRole: Role = deviceSession?.role === 'pengawas' ? 'pengawas' : 'kasir';
+        setRole(restoredRole);
+        const restoredPerms = getPositionPermissions(baseState.activeLogin.position, restoredRole, false);
+        const restoredTab =
+          deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)
+            ? deviceSession.activeTab
+            : 'dashboard';
+        if (deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)) {
+          setActiveTab(deviceSession.activeTab);
+        }
+        saveDeviceSession({
+          activeLogin: baseState.activeLogin,
+          role: restoredRole === 'pengawas' ? 'pengawas' : 'kasir',
+          activeTab: restoredTab,
+          deviceId: deviceIdRef.current,
+          sessionToken: sessionTokenRef.current || undefined,
+          savedAt: new Date().toISOString(),
+        });
+        void saveStoredState(baseState);
+
+        if (liveEnvelope) {
+          const loginToVerify = baseState.activeLogin;
+          void claimAccountSession({
+            name: loginToVerify.name,
+            position: loginToVerify.position,
+            shift: loginToVerify.shift,
+            loginId: loginToVerify.id,
+            deviceId: deviceIdRef.current,
+            deviceLabel: getDeviceLabel(),
+            sessionToken: sessionTokenRef.current || undefined,
+            verifyOnly: true,
+          }).then((res) => {
+            if (!active) return;
+            if (!res.ok && (res.code === 'SESSION_REVOKED' || res.code === 'ALREADY_LOGGED_IN')) {
+              clearLocalSessionAfterForceEvent(
+                res.error || 'Sesi akun ini sudah berakhir atau dikeluarkan oleh Admin.'
+              );
+              return;
+            }
+            if (res.ok) {
+              if (res.sessionToken) {
+                sessionTokenRef.current = res.sessionToken;
+                saveDeviceSession({
+                  activeLogin: loginToVerify,
+                  role: restoredRole === 'pengawas' ? 'pengawas' : 'kasir',
+                  activeTab: restoredTab,
+                  deviceId: deviceIdRef.current,
+                  sessionToken: res.sessionToken,
+                  savedAt: new Date().toISOString(),
+                });
+              }
+              if (Array.isArray(res.activeSessions)) {
+                setActiveSessions(res.activeSessions);
+              }
+            }
+          });
+        }
+      } else {
+        sessionTokenRef.current = '';
+        saveDeviceSession(null);
+      }
 
       const centralUrl =
         typeof liveEnvelope?.sharedGasUrl === 'string'
           ? liveEnvelope.sharedGasUrl.trim()
-          : storedGas.url;
-      if (liveEnvelope?.sharedGasSource) {
-        setCentralGasSource(liveEnvelope.sharedGasSource);
+          : typeof cloudStatus?.sharedGasUrl === 'string'
+            ? cloudStatus.sharedGasUrl.trim()
+            : storedGas.url;
+      const resolvedSource = liveEnvelope?.sharedGasSource || cloudStatus?.source;
+      if (resolvedSource) {
+        setCentralGasSource(resolvedSource);
       }
-      if (typeof liveEnvelope?.hasServerGasToken === 'boolean') {
-        setHasServerGasToken(liveEnvelope.hasServerGasToken);
+      const resolvedHasToken =
+        typeof liveEnvelope?.hasServerGasToken === 'boolean'
+          ? liveEnvelope.hasServerGasToken
+          : typeof cloudStatus?.hasServerToken === 'boolean'
+            ? cloudStatus.hasServerToken
+            : undefined;
+      if (typeof resolvedHasToken === 'boolean') {
+        setHasServerGasToken(resolvedHasToken);
       }
+      const resolvedAutoSync = Boolean(centralUrl);
       const resolvedGas =
-        centralUrl !== storedGas.url ? { ...storedGas, url: centralUrl } : storedGas;
+        centralUrl !== storedGas.url || storedGas.autoSync !== resolvedAutoSync
+          ? { ...storedGas, url: centralUrl, autoSync: resolvedAutoSync }
+          : storedGas;
       gasConfigRef.current = resolvedGas;
       setGasConfig(resolvedGas);
-      if (resolvedGas.url !== storedGas.url) {
+      if (resolvedGas.url !== storedGas.url || resolvedGas.autoSync !== storedGas.autoSync) {
         void saveStoredGasConfig(resolvedGas);
       }
 
@@ -498,7 +1012,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [formatWibShort]);
+  }, [formatWibShort, clearLocalSessionAfterForceEvent]);
 
   // Persistent real-time SSE connection for live data, attendance, and all user activities
   useEffect(() => {
@@ -570,6 +1084,9 @@ export default function App() {
           if (Array.isArray(payload.onlineUsers)) {
             setOnlineUsers(payload.onlineUsers);
           }
+          if (Array.isArray(payload.activeSessions)) {
+            setActiveSessions(payload.activeSessions);
+          }
           void applyCentralGasConfig(
             payload.sharedGasUrl,
             payload.sharedGasSource,
@@ -581,6 +1098,14 @@ export default function App() {
             payload.state &&
             (payload.version > liveVersionRef.current || bootChanged)
           ) {
+            const cleanLaunchKey = 'kdkmp_clean_launch_v1';
+            let needsClientClean = false;
+            try {
+              needsClientClean = localStorage.getItem(cleanLaunchKey) !== '1';
+              if (needsClientClean) localStorage.setItem(cleanLaunchKey, '1');
+            } catch {
+              needsClientClean = false;
+            }
             liveVersionRef.current = payload.version;
             setState((prev) => {
               const merged = mergeRemoteIntoLocalState(prev, payload.state, {
@@ -589,9 +1114,36 @@ export default function App() {
                 deletedEmployeeIds: payload.deletedEmployeeIds,
                 deletedArchiveIds: payload.deletedArchiveIds,
                 deletedRequestIds: payload.deletedRequestIds,
+                ...(needsClientClean ? { isReset: true } : {}),
               });
-              stateRef.current = merged;
-              return merged;
+              const finalState = needsClientClean
+                ? {
+                    ...merged,
+                    cashBooks: { retail: 1250000, simpin: 3400000, subsidi: 450000 },
+                    loans: [],
+                    transactions: [],
+                    subsidyRecords: [],
+                    attendance: [],
+                    stockLogs: [],
+                    goodsReceipts: [],
+                    vehicleLogs: [],
+                    activeShift: null,
+                    shifts: [],
+                    activeLogin: null,
+                    loginLogs: [],
+                    cashLogs: [],
+                    auditLogs: [],
+                    reportArchives: [],
+                    adminRequests: [],
+                  }
+                : merged;
+              stateRef.current = finalState;
+              if (needsClientClean) {
+                sessionTokenRef.current = '';
+                saveDeviceSession(null);
+                void saveStoredState(finalState);
+              }
+              return finalState;
             });
             setLiveTimeLabel(formatWibShort(payload.updatedAt));
           } else if (!payload.initialized) {
@@ -627,9 +1179,108 @@ export default function App() {
         try {
           const payload = JSON.parse((ev as MessageEvent).data) as {
             onlineUsers?: LiveOnlineUser[];
+            activeSessions?: PublicAccountSession[];
           };
           if (Array.isArray(payload.onlineUsers)) {
             setOnlineUsers(payload.onlineUsers);
+          }
+          if (Array.isArray(payload.activeSessions)) {
+            setActiveSessions(payload.activeSessions);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('sessions', (ev) => {
+        if (closed) return;
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as {
+            activeSessions?: PublicAccountSession[];
+          };
+          if (Array.isArray(payload.activeSessions)) {
+            setActiveSessions(payload.activeSessions);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('force-logout', (ev) => {
+        if (closed) return;
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as {
+            accountKey?: string;
+            loginId?: string;
+            userName?: string;
+            byAdmin?: string;
+            reason?: string;
+          };
+          const currentLogin = stateRef.current.activeLogin;
+          if (!currentLogin) return;
+          const matchById = Boolean(payload.loginId && currentLogin.id === payload.loginId);
+          const matchByAccount = Boolean(
+            payload.accountKey &&
+              normalizeAccountKey(currentLogin.name) === payload.accountKey
+          );
+          if (matchById || matchByAccount) {
+            clearLocalSessionAfterForceEvent(
+              payload.reason
+                ? `Akun dikeluarkan oleh Admin${payload.byAdmin ? ` (${payload.byAdmin})` : ''}: ${payload.reason}`
+                : 'Akun Anda telah dikeluarkan oleh Admin.'
+            );
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('force-close-shift', (ev) => {
+        if (closed) return;
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as {
+            shiftId?: string;
+            openedBy?: string;
+            accountKey?: string;
+            byAdmin?: string;
+            reason?: string;
+            shiftRecord?: ShiftRecord;
+            revokedAccounts?: Array<{ accountKey?: string; loginId?: string }>;
+          };
+          if (payload.shiftRecord) {
+            setState((prev) => {
+              const nextShifts = [
+                payload.shiftRecord as ShiftRecord,
+                ...prev.shifts.filter((s) => s.id !== payload.shiftRecord?.id),
+              ];
+              const next = { ...prev, activeShift: null, shifts: nextShifts };
+              stateRef.current = next;
+              return next;
+            });
+          } else {
+            setState((prev) => {
+              const next = { ...prev, activeShift: null };
+              stateRef.current = next;
+              return next;
+            });
+          }
+
+          const currentLogin = stateRef.current.activeLogin;
+          if (!currentLogin) return;
+          const currentKey = normalizeAccountKey(currentLogin.name);
+          const matchesOwner = Boolean(payload.accountKey && currentKey === payload.accountKey);
+          const matchesRevoked = Array.isArray(payload.revokedAccounts)
+            ? payload.revokedAccounts.some(
+                (r) =>
+                  (r.loginId && r.loginId === currentLogin.id) ||
+                  (r.accountKey && r.accountKey === currentKey)
+              )
+            : false;
+          if (matchesOwner || matchesRevoked) {
+            clearLocalSessionAfterForceEvent(
+              `Shift Anda ditutup paksa oleh Admin${payload.byAdmin ? ` (${payload.byAdmin})` : ''}${payload.reason ? `: ${payload.reason}` : '.'}`,
+              { closedShiftRecord: payload.shiftRecord, presetCheckOut: true }
+            );
           }
         } catch {
           // ignore
@@ -640,6 +1291,9 @@ export default function App() {
         if (closed) return;
         try {
           const payload = JSON.parse((ev as MessageEvent).data) as LiveServerEnvelope;
+          if (Array.isArray(payload.activeSessions)) {
+            setActiveSessions(payload.activeSessions);
+          }
           void applyCentralGasConfig(
             payload.sharedGasUrl,
             payload.sharedGasSource,
@@ -737,10 +1391,41 @@ export default function App() {
         if (Array.isArray(ping.onlineUsers)) {
           setOnlineUsers(ping.onlineUsers);
         }
+        if (Array.isArray(ping.activeSessions)) {
+          setActiveSessions(ping.activeSessions);
+        }
         if (!es || es.readyState === EventSource.CLOSED) {
           connectSse();
         } else {
           setLiveStatus('connected');
+        }
+
+        const currentLogin = stateRef.current.activeLogin;
+        if (currentLogin) {
+          const verifyRes = await claimAccountSession({
+            name: currentLogin.name,
+            position: currentLogin.position,
+            shift: currentLogin.shift,
+            loginId: currentLogin.id,
+            deviceId: deviceIdRef.current,
+            deviceLabel: getDeviceLabel(),
+            sessionToken: sessionTokenRef.current || undefined,
+            verifyOnly: true,
+          });
+          if (!closed && !verifyRes.ok && (verifyRes.code === 'SESSION_REVOKED' || verifyRes.code === 'ALREADY_LOGGED_IN')) {
+            clearLocalSessionAfterForceEvent(
+              verifyRes.error || 'Sesi akun Anda telah diakhiri oleh Admin.'
+            );
+            return;
+          }
+          if (!closed && verifyRes.ok) {
+            if (verifyRes.sessionToken) {
+              sessionTokenRef.current = verifyRes.sessionToken;
+            }
+            if (Array.isArray(verifyRes.activeSessions)) {
+              setActiveSessions(verifyRes.activeSessions);
+            }
+          }
         }
 
         const bootMismatch = Boolean(
@@ -822,7 +1507,7 @@ export default function App() {
         es.close();
       }
     };
-  }, [ready, applyCentralGasConfig, formatWibShort, notify]);
+  }, [ready, applyCentralGasConfig, formatWibShort, notify, clearLocalSessionAfterForceEvent]);
 
   // Update active presence whenever device portal login changes
   useEffect(() => {
@@ -841,11 +1526,55 @@ export default function App() {
     state.activeLogin?.shift,
   ]);
 
-  // Persist to IndexedDB whenever state changes after hydration (never persist activeLogin so app always starts at Login Page)
+  // Persist full state (including per-device activeLogin) across web & installed PWA closes until Close Shift / explicit logout
   useEffect(() => {
     if (!ready) return;
-    void saveStoredState({ ...state, activeLogin: null });
-  }, [ready, state]);
+    void saveStoredState(state);
+    if (state.activeLogin) {
+      saveDeviceSession({
+        activeLogin: state.activeLogin,
+        role: role === 'pengawas' ? 'pengawas' : 'kasir',
+        activeTab,
+        deviceId: deviceIdRef.current,
+        sessionToken: sessionTokenRef.current || undefined,
+        savedAt: new Date().toISOString(),
+      });
+    } else {
+      saveDeviceSession(null);
+    }
+  }, [ready, state, role, activeTab]);
+
+  // Flush session synchronously when browser tab or installed PWA is closed/backgrounded
+  useEffect(() => {
+    if (!ready) return;
+    const flushSession = () => {
+      const current = stateRef.current;
+      void saveStoredState(current);
+      if (current.activeLogin) {
+        saveDeviceSession({
+          activeLogin: current.activeLogin,
+          role: roleRef.current === 'pengawas' ? 'pengawas' : 'kasir',
+          activeTab: activeTabRef.current,
+          deviceId: deviceIdRef.current,
+          sessionToken: sessionTokenRef.current || undefined,
+          savedAt: new Date().toISOString(),
+        });
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushSession();
+      }
+    };
+    window.addEventListener('pagehide', flushSession);
+    window.addEventListener('beforeunload', flushSession);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushSession);
+      window.removeEventListener('beforeunload', flushSession);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [ready]);
 
   // Live clock
   useEffect(() => {
@@ -1160,7 +1889,7 @@ export default function App() {
       notify('Gagal menyimpan URL akun pusat ke server.', 'error');
       return;
     }
-    const nextCfg = { ...gasConfigRef.current, url: trimmed };
+    const nextCfg = { ...gasConfigRef.current, url: trimmed, autoSync: Boolean(trimmed) };
     gasConfigRef.current = nextCfg;
     setGasConfig(nextCfg);
     setCentralGasSource(trimmed ? 'admin' : 'none');
@@ -1177,6 +1906,10 @@ export default function App() {
     sub: new Set(snapshot.subsidyRecords.filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     att: new Set(snapshot.attendance.filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     emp: new Set((snapshot.employees || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
+    prod: new Set((snapshot.products || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
+    mem: new Set((snapshot.members || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
+    loan: new Set((snapshot.loans || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
+    csh: new Set((snapshot.cashLogs || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     sar: new Set(snapshot.sarpras.filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     veh: new Set((snapshot.vehicles || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     vlg: new Set((snapshot.vehicleLogs || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
@@ -1203,6 +1936,18 @@ export default function App() {
         attendance: prev.attendance.map((x) => (ids.att.has(x.id) ? { ...x, syncStatus: 'synced' } : x)),
         employees: (prev.employees || []).map((x) =>
           ids.emp.has(x.id) ? { ...x, syncStatus: 'synced' } : x
+        ),
+        products: (prev.products || []).map((x) =>
+          ids.prod.has(x.id) ? { ...x, syncStatus: 'synced' } : x
+        ),
+        members: (prev.members || []).map((x) =>
+          ids.mem.has(x.id) ? { ...x, syncStatus: 'synced' } : x
+        ),
+        loans: (prev.loans || []).map((x) =>
+          ids.loan.has(x.id) ? { ...x, syncStatus: 'synced' } : x
+        ),
+        cashLogs: (prev.cashLogs || []).map((x) =>
+          ids.csh.has(x.id) ? { ...x, syncStatus: 'synced' } : x
         ),
         sarpras: prev.sarpras.map((x) => (ids.sar.has(x.id) ? { ...x, syncStatus: 'synced' } : x)),
         vehicles: (prev.vehicles || []).map((x) =>
@@ -1245,6 +1990,10 @@ export default function App() {
           .filter((x) => ids.att.has(x.id))
           .map((x) => ({ ...x, photo: '' })),
         employees: (next.employees || []).filter((x) => ids.emp.has(x.id)),
+        products: (next.products || []).filter((x) => ids.prod.has(x.id)),
+        members: (next.members || []).filter((x) => ids.mem.has(x.id)),
+        loans: (next.loans || []).filter((x) => ids.loan.has(x.id)),
+        cashLogs: (next.cashLogs || []).filter((x) => ids.csh.has(x.id)),
         sarpras: next.sarpras
           .filter((x) => ids.sar.has(x.id))
           .map((x) => ({ ...x, foto: '' })),
@@ -1306,8 +2055,10 @@ export default function App() {
         const nextCfg = {
           ...gasConfigRef.current,
           url: targetUrl,
+          autoSync: true,
           lastSync: new Date().toISOString(),
         };
+        gasConfigRef.current = nextCfg;
         setGasConfig(nextCfg);
         await saveStoredGasConfig(nextCfg);
         markSyncedByIds(uploadedIds);
@@ -1327,9 +2078,15 @@ export default function App() {
     [markSyncedByIds, notify]
   );
 
-  // Automatic debounced background sync for every recorded shift action after Portal Login
+  // Automatic debounced background sync for every recorded action (Kasir, Pengawas, and Admin)
   useEffect(() => {
-    if (!ready || !state.activeLogin || !gasConfig.url || pendingSyncCount <= 0 || syncing) {
+    if (
+      !ready ||
+      (!state.activeLogin && !isAdminAuthenticated) ||
+      !gasConfig.url ||
+      pendingSyncCount <= 0 ||
+      syncing
+    ) {
       return;
     }
     if (!navigator.onLine) return;
@@ -1345,7 +2102,55 @@ export default function App() {
         autoSyncTimerRef.current = null;
       }
     };
-  }, [ready, state.activeLogin, gasConfig.url, pendingSyncCount, syncing, runBackgroundSync]);
+  }, [
+    ready,
+    state.activeLogin,
+    isAdminAuthenticated,
+    gasConfig.url,
+    pendingSyncCount,
+    syncing,
+    runBackgroundSync,
+  ]);
+
+  // Keep central Google Drive/Sheets config fresh and auto-flush pending queue on reconnect/resume
+  useEffect(() => {
+    if (!ready) return;
+    const refreshAndFlush = () => {
+      if (!navigator.onLine) return;
+      void fetch('/api/cloud/status')
+        .then((r) => r.json())
+        .then(
+          async (data: {
+            ok?: boolean;
+            sharedGasUrl?: string;
+            source?: 'env' | 'admin' | 'none';
+            hasServerToken?: boolean;
+          }) => {
+            if (!data?.ok) return;
+            await applyCentralGasConfig(data.sharedGasUrl, data.source, data.hasServerToken);
+            if (
+              gasConfigRef.current.url &&
+              (stateRef.current.activeLogin || isAdminAuthenticated) &&
+              countPendingSync(stateRef.current) > 0
+            ) {
+              void runBackgroundSync(stateRef.current, { silent: true });
+            }
+          }
+        )
+        .catch(() => {
+          // ignore transient network failure
+        });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshAndFlush();
+    };
+    window.addEventListener('online', refreshAndFlush);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', refreshAndFlush);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [ready, isAdminAuthenticated, applyCentralGasConfig, runBackgroundSync]);
 
   const handleSyncNow = async (urlInput: string, syncToken: string) => {
     const targetUrl = (urlInput || gasConfigRef.current.url).trim();
@@ -1435,6 +2240,11 @@ export default function App() {
     cashier: string;
     transferNominal?: number;
     transferPhoto?: string;
+    paymentRefCode?: string;
+    paymentChannel?: string;
+    paymentTimeText?: string;
+    paymentSender?: string;
+    paymentNote?: string;
   }) => {
     if (readOnly) return;
     const total = payload.items.reduce((s, it) => s + safeNum(it.qty) * safeNum(it.price), 0);
@@ -1452,6 +2262,11 @@ export default function App() {
       cashier: payload.cashier,
       ...(typeof payload.transferNominal === 'number' ? { transferNominal: payload.transferNominal } : {}),
       ...(payload.transferPhoto ? { transferPhoto: payload.transferPhoto } : {}),
+      ...(payload.paymentRefCode ? { paymentRefCode: payload.paymentRefCode } : {}),
+      ...(payload.paymentChannel ? { paymentChannel: payload.paymentChannel } : {}),
+      ...(payload.paymentTimeText ? { paymentTimeText: payload.paymentTimeText } : {}),
+      ...(payload.paymentSender ? { paymentSender: payload.paymentSender } : {}),
+      ...(payload.paymentNote ? { paymentNote: payload.paymentNote } : {}),
       syncStatus: 'pending',
     };
 
@@ -1466,6 +2281,7 @@ export default function App() {
       products: updatedProducts,
       transactions: [trx, ...prev.transactions],
     };
+    const proofLabel = payload.method === 'QRIS' ? 'Bukti QRIS' : 'Bukti TF';
     next = applyCashLog(next, 'retail', 'Masuk', total, id, `Penjualan POS (${payload.method})`);
     next = appendAudit(
       next,
@@ -1473,8 +2289,10 @@ export default function App() {
       id,
       `${payload.method} ${formatRp(total)} (${payload.items.length} item)${
         typeof payload.transferNominal === 'number'
-          ? ` · Bukti TF ${formatRp(payload.transferNominal)}${payload.transferNominal === total ? ' (Cocok)' : ' (Selisih)'}`
+          ? ` · ${proofLabel} ${formatRp(payload.transferNominal)}${payload.transferNominal === total ? ' (Cocok)' : ' (Selisih)'}`
           : ''
+      }${payload.paymentRefCode ? ` · Ref ${payload.paymentRefCode}` : ''}${
+        payload.paymentChannel ? ` (${payload.paymentChannel})` : ''
       }`,
       role
     );
@@ -1508,11 +2326,16 @@ export default function App() {
       `KEMBALI : ${formatRp(change)}`,
       ...(typeof payload.transferNominal === 'number'
         ? [
-            `BUKTI TF: ${formatRp(payload.transferNominal)} (${
+            `${payload.method === 'QRIS' ? 'QRIS    ' : 'BUKTI TF'}: ${formatRp(payload.transferNominal)} (${
               payload.transferNominal === total ? 'COCOK' : 'SELISIH'
             })`,
           ]
         : []),
+      ...(payload.paymentRefCode ? [`KODE REF: ${payload.paymentRefCode}`] : []),
+      ...(payload.paymentChannel ? [`KANAL   : ${payload.paymentChannel}`] : []),
+      ...(payload.paymentSender ? [`PENGIRIM: ${payload.paymentSender}`] : []),
+      ...(payload.paymentTimeText ? [`JAM BKT : ${payload.paymentTimeText}`] : []),
+      ...(payload.paymentNote ? [`KET     : ${payload.paymentNote}`] : []),
       'Terima kasih!',
     ].join('\n');
     setReceipt({ title: 'Struk Transaksi', content: receiptText });
@@ -1648,6 +2471,8 @@ export default function App() {
     qty: number;
     ktpPhoto: string;
     kkPhoto: string;
+    ktpDriveUrl?: string;
+    kkDriveUrl?: string;
     receiptDateISO?: string;
     receiptMonthKey?: string;
   }) => {
@@ -1709,6 +2534,8 @@ export default function App() {
       total,
       ktpPhoto: payload.ktpPhoto,
       kkPhoto: payload.kkPhoto,
+      ...(payload.ktpDriveUrl ? { ktpDriveUrl: payload.ktpDriveUrl } : {}),
+      ...(payload.kkDriveUrl ? { kkDriveUrl: payload.kkDriveUrl } : {}),
       verifiedBy: role,
       syncStatus: 'pending',
     };
@@ -1858,7 +2685,9 @@ export default function App() {
     const todayCov = computeShiftCoverageForDate(updatedEmployees, getWibDateKey());
     if (!todayCov.pagiOk || !todayCov.siangOk) {
       notify(
-        `Jadwal ${payload.name} tersimpan. Peringatan hari ini: Pagi ${todayCov.pagiNonManagerCount} · Siang ${todayCov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT}).`,
+        todayCov.isCompactTeam
+          ? `Jadwal ${payload.name} tersimpan. Peringatan hari ini: Pagi ${todayCov.pagiTotalCount} · Siang ${todayCov.siangTotalCount} (pastikan Shift Pagi & Siang terisi).`
+          : `Jadwal ${payload.name} tersimpan. Peringatan hari ini: Pagi ${todayCov.pagiNonManagerCount} · Siang ${todayCov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT}).`,
         'warning'
       );
     } else {
@@ -1983,7 +2812,9 @@ export default function App() {
     const dateCov = computeShiftCoverageForDate(updatedEmployees, dateKey);
     if (!dateCov.pagiOk || !dateCov.siangOk) {
       notify(
-        `Jadwal ${target.name} disimpan. Peringatan ${formatFullDateId(dateKey)}: Pagi ${dateCov.pagiNonManagerCount} · Siang ${dateCov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT}).`,
+        dateCov.isCompactTeam
+          ? `Jadwal ${target.name} disimpan. Peringatan ${formatFullDateId(dateKey)}: Pagi ${dateCov.pagiTotalCount} · Siang ${dateCov.siangTotalCount} petugas.`
+          : `Jadwal ${target.name} disimpan. Peringatan ${formatFullDateId(dateKey)}: Pagi ${dateCov.pagiNonManagerCount} · Siang ${dateCov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT}).`,
         'warning'
       );
     } else {
@@ -2435,7 +3266,9 @@ export default function App() {
       const cov = computeShiftCoverageForDate(updatedEmployees, checkDateKey);
       if (!cov.pagiOk || !cov.siangOk) {
         notify(
-          `Request ${targetReq.targetEmployeeName} disetujui. Peringatan ${formatFullDateId(checkDateKey)}: Pagi ${cov.pagiNonManagerCount} · Siang ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT}).`,
+          cov.isCompactTeam
+            ? `Request ${targetReq.targetEmployeeName} disetujui. Peringatan ${formatFullDateId(checkDateKey)}: Pagi ${cov.pagiTotalCount} · Siang ${cov.siangTotalCount} petugas.`
+            : `Request ${targetReq.targetEmployeeName} disetujui. Peringatan ${formatFullDateId(checkDateKey)}: Pagi ${cov.pagiNonManagerCount} · Siang ${cov.siangNonManagerCount} non-Manager (min. ${MIN_NON_MANAGER_PER_SHIFT}).`,
           'warning'
         );
         return;
@@ -2512,6 +3345,54 @@ export default function App() {
       { flags: { changedProductIds: [prod.id] } }
     );
     notify('Mutasi gudang berhasil disimpan.');
+  };
+
+  const handleUpdateProductPrice = (payload: {
+    productId: string;
+    buyPrice: number;
+    sellPrice: number;
+    note?: string;
+  }) => {
+    if (!isAdminAuthenticated || readOnly) {
+      notify('Hanya Admin / Manager terverifikasi yang dapat mengubah harga barang.', 'error');
+      return;
+    }
+    const prev = stateRef.current;
+    const prod = prev.products.find((p) => p.id === payload.productId);
+    if (!prod) {
+      notify('Produk tidak ditemukan.', 'error');
+      return;
+    }
+    const nextBuy = Math.max(0, Math.round(safeNum(payload.buyPrice, prod.buyPrice)));
+    const nextSell = Math.max(0, Math.round(safeNum(payload.sellPrice, prod.sellPrice)));
+    const updatedProduct = {
+      ...prod,
+      buyPrice: nextBuy,
+      sellPrice: nextSell,
+      syncStatus: 'pending' as const,
+    };
+    const updatedProducts = prev.products.map((p) => (p.id === prod.id ? updatedProduct : p));
+    const detail = `${prod.name}: Beli ${formatRp(prod.buyPrice)} → ${formatRp(nextBuy)} · Jual ${formatRp(prod.sellPrice)} → ${formatRp(nextSell)}${payload.note ? ` · ${payload.note}` : ''}`;
+    const next = appendAudit(
+      { ...prev, products: updatedProducts },
+      'Ubah Harga Barang',
+      prod.id,
+      detail,
+      role
+    );
+    stateRef.current = next;
+    setState(next);
+
+    emitLiveDelta(
+      'price-update',
+      `Harga ${prod.name} diubah ke ${formatRp(nextSell)}`,
+      {
+        products: [updatedProduct],
+        auditLogs: next.auditLogs.slice(0, 1),
+      },
+      { flags: { changedProductIds: [prod.id] } }
+    );
+    notify(`Harga ${prod.name} diperbarui menjadi ${formatRp(nextSell)} dan langsung berlaku di POS.`);
   };
 
   const handleSaveGoodsReceipt = (receipt: GoodsReceipt, updateStock: boolean) => {
@@ -2606,6 +3487,28 @@ export default function App() {
       `Serah terima ${savedReceipt.docNumber} disimpan & PDF (${savedReceipt.pdfFileName}) diunduh.${stockNote}`,
       'success'
     );
+
+    const receiptCaption = buildGoodsReceiptWaCaption({
+      receipt: savedReceipt,
+      branchLabel: next.shiftSettings?.waBranchLabel || DEFAULT_WA_BRANCH_LABEL,
+      ccTags: resolveWaCcTags(next.shiftSettings, telegramStatusRef.current?.defaultCcTags),
+    });
+    const receiptImages = [
+      ...(savedReceipt.handoverPhotos || []),
+      ...(savedReceipt.documentPhotos || []),
+    ]
+      .filter((p) => p.photo && p.photo.startsWith('data:image/'))
+      .slice(0, 4)
+      .map((p, idx) => ({
+        dataUrl: p.photo,
+        fileName: `TerimaBarang_${cleanFileName(savedReceipt.docNumber || savedReceipt.id)}_${idx + 1}_${cleanFileName(p.label)}.jpg`,
+      }));
+    void triggerAutoTelegramReport({
+      reportKind: 'goods-receipt',
+      caption: receiptCaption,
+      images: receiptImages,
+      label: `Terima Barang (${savedReceipt.docNumber || savedReceipt.id})`,
+    });
   };
 
   const handlePrintStockOpnameBA = () => {
@@ -2634,7 +3537,7 @@ export default function App() {
               ...s,
               ...payload,
               id: editId,
-              tglCekTerakhir: new Date().toISOString().slice(0, 10),
+              tglCekTerakhir: getWibDateKey(),
               syncStatus: 'pending' as const,
             }
           : s
@@ -2665,7 +3568,7 @@ export default function App() {
         jumlah: payload.jumlah,
         lokasi: payload.lokasi,
         kondisi: payload.kondisi,
-        tglCekTerakhir: new Date().toISOString().slice(0, 10),
+        tglCekTerakhir: getWibDateKey(),
         catatan: payload.catatan,
         foto: payload.foto,
         lat: payload.lat ?? null,
@@ -2707,7 +3610,7 @@ export default function App() {
             lng: payload.lng !== undefined ? payload.lng : s.lng,
             alamat: payload.alamat || s.alamat,
             lastPhotoTimestamp: payload.lastPhotoTimestamp || s.lastPhotoTimestamp,
-            tglCekTerakhir: new Date().toISOString().slice(0, 10),
+            tglCekTerakhir: getWibDateKey(),
             syncStatus: 'pending' as const,
           }
         : s
@@ -2869,12 +3772,13 @@ export default function App() {
         : undefined;
 
     const logId = genIdempotencyKey('VLG');
+    const logDate = new Date().toISOString();
     const newLog: VehicleLog = {
       id: logId,
       vehicleId: target.id,
       vehicleName: target.nama,
       nopol: target.nopol,
-      date: new Date().toISOString(),
+      date: logDate,
       type: payload.type,
       driverName: payload.driverName,
       odometerKm: nextOdometerKm,
@@ -2887,6 +3791,9 @@ export default function App() {
       workshop: payload.workshop,
       nextServiceKm: payload.nextServiceKm,
       nextServiceDate: payload.nextServiceDate,
+      checkResult: payload.checkResult,
+      checklistItems: payload.checklistItems,
+      engineCheck: payload.engineCheck,
       rute: payload.rute,
       note: payload.note,
       photo: payload.photo,
@@ -2907,6 +3814,10 @@ export default function App() {
             ? payload.nextServiceKm
             : v.servisBerikutnyaKm,
         servisBerikutnyaTgl: payload.nextServiceDate || v.servisBerikutnyaTgl,
+        lastServiceDate: payload.type === 'Perawatan' ? logDate : v.lastServiceDate,
+        lastServiceKm: payload.type === 'Perawatan' ? nextOdometerKm : v.lastServiceKm,
+        lastCheckDate: payload.type === 'Cek Kendaraan' ? logDate : v.lastCheckDate,
+        lastCheckResult: payload.type === 'Cek Kendaraan' ? payload.checkResult : v.lastCheckResult,
         syncStatus: 'pending' as const,
       };
     });
@@ -2916,14 +3827,20 @@ export default function App() {
       payload.type === 'BBM'
         ? 'Catat BBM Kendaraan'
         : payload.type === 'Perawatan'
-          ? 'Catat Perawatan Kendaraan'
-          : 'Operasional Kendaraan';
+          ? 'Catat Servis Kendaraan'
+          : payload.type === 'Cek Kendaraan'
+            ? 'Cek Kondisi & Mesin Kendaraan'
+            : 'Operasional Kendaraan';
+    const passedChecks = (payload.checklistItems || []).filter((i) => i.status === 'Baik').length;
+    const totalChecks = (payload.checklistItems || []).length;
     const auditDetail =
       payload.type === 'BBM'
         ? `${target.nama} (${target.nopol}) · ${payload.fuelType || 'BBM'} ${liters || 0} L · ${formatRp(newLog.cost)} · Odo ${nextOdometerKm.toLocaleString('id-ID')} km${efficiencyKmPerLiter ? ` (${efficiencyKmPerLiter} km/L)` : ''}`
         : payload.type === 'Perawatan'
           ? `${target.nama} (${target.nopol}) · ${payload.serviceCategory || 'Servis'}${payload.workshop ? ` @ ${payload.workshop}` : ''} · ${formatRp(newLog.cost)}`
-          : `${target.nama} (${target.nopol}) · Rute: ${payload.rute || '-'} · Odo ${nextOdometerKm.toLocaleString('id-ID')} km`;
+          : payload.type === 'Cek Kendaraan'
+            ? `${target.nama} (${target.nopol}) · ${payload.checkResult || 'Cek Unit'} (${passedChecks}/${totalChecks} baik · ${payload.engineCheck?.engineStarted ? `Mesin dihidupkan ${payload.engineCheck.warmUpSeconds || 0}d` : 'Mesin tidak dicek'})`
+            : `${target.nama} (${target.nopol}) · Rute: ${payload.rute || '-'} · Odo ${nextOdometerKm.toLocaleString('id-ID')} km`;
 
     const next = appendAudit(
       {
@@ -2948,8 +3865,10 @@ export default function App() {
       payload.type === 'BBM'
         ? 'Pengisian BBM kendaraan berhasil dicatat.'
         : payload.type === 'Perawatan'
-          ? 'Riwayat perawatan kendaraan berhasil disimpan.'
-          : 'Catatan perjalanan kendaraan berhasil disimpan.'
+          ? 'Riwayat servis kendaraan berhasil disimpan.'
+          : payload.type === 'Cek Kendaraan'
+            ? 'Hasil cek kendaraan & uji mesin berhasil disimpan.'
+            : 'Catatan perjalanan kendaraan berhasil disimpan.'
     );
   };
 
@@ -2982,6 +3901,15 @@ export default function App() {
     );
     stateRef.current = nextOpenSnapshot;
     setState(nextOpenSnapshot);
+    void saveStoredState(nextOpenSnapshot);
+    if (nextOpenSnapshot.activeLogin) {
+      saveDeviceSession({
+        activeLogin: nextOpenSnapshot.activeLogin,
+        role: roleRef.current === 'pengawas' ? 'pengawas' : 'kasir',
+        activeTab: activeTabRef.current,
+        savedAt: new Date().toISOString(),
+      });
+    }
 
     emitLiveDelta('open-shift', `Open Shift oleh ${payload.openedBy} (${formatRp(payload.modalAwal)})`, {
       activeShift: active,
@@ -3040,6 +3968,22 @@ export default function App() {
         partial.gudangPoFormUrl !== undefined
           ? partial.gudangPoFormUrl.trim()
           : prev.gudangPoFormUrl || '',
+      waManagerName:
+        partial.waManagerName !== undefined
+          ? partial.waManagerName.trim()
+          : prev.waManagerName || '',
+      waCcTags:
+        partial.waCcTags !== undefined
+          ? partial.waCcTags.trim()
+          : prev.waCcTags || '',
+      waBranchLabel:
+        partial.waBranchLabel !== undefined
+          ? partial.waBranchLabel.trim()
+          : prev.waBranchLabel || '',
+      waBranchSlug:
+        partial.waBranchSlug !== undefined
+          ? partial.waBranchSlug.trim()
+          : prev.waBranchSlug || '',
     };
     const changedDetail = Object.entries(partial)
       .map(([k, v]) => `${k}: ${v && v.trim() ? v.trim() : '(dihapus)'}`)
@@ -3109,26 +4053,77 @@ export default function App() {
       googleFormUrl: payload.googleFormUrl,
       syncStatus: 'pending' as const,
     };
-    const nextClosedSnapshot = appendAudit(
+    const closingLogin = currentSnapshot.activeLogin;
+    const activeAdminToken = adminTokenRef.current;
+    const auditedClosedSnapshot = appendAudit(
       { ...currentSnapshot, activeShift: null, shifts: [record, ...currentSnapshot.shifts] },
       'Tutup Shift',
       id,
       `${record.cashier} · ${activityCount} aktivitas · Struk ${formatRp(payload.nilaiStrukCloseShift)} · Kas ${formatRp(payload.totalKasStruk)} · QRIS ${formatRp(payload.totalQrisStruk)} · Omset ${formatRp(payload.totalOmsetStruk)} · Transfer ${formatRp(payload.nominalTransfer)} · Token ${payload.sisaTokenListrik} · Selisih ${formatRp(diff)}${payload.catatanPenting ? ` · Catatan Penting: ${payload.catatanPenting}` : ''}`,
       role
     );
+    const nextClosedSnapshot: AppState = {
+      ...auditedClosedSnapshot,
+      activeLogin: null,
+    };
+    const closingSessionToken = sessionTokenRef.current;
+    sessionTokenRef.current = '';
     stateRef.current = nextClosedSnapshot;
     setState(nextClosedSnapshot);
+    saveDeviceSession(null);
+    void saveStoredState(nextClosedSnapshot);
+    void releaseAccountSession({
+      name: closingLogin?.name || record.cashier,
+      deviceId: deviceIdRef.current,
+      sessionToken: closingSessionToken || undefined,
+      loginId: closingLogin?.id,
+      adminToken: activeAdminToken,
+    });
 
-    emitLiveDelta(
-      'close-shift',
-      `Close Shift oleh ${record.cashier} (Omset ${formatRp(payload.totalOmsetStruk || payload.tunai + payload.nonTunai)})`,
-      {
+    setPortalDefaultMode('Pulang');
+    setPortalDefaultName(closingLogin?.name || record.cashier);
+    setActiveTab('dashboard');
+
+    void publishLiveDelta({
+      clientId: liveClientIdRef.current,
+      action: 'close-shift',
+      summary: `Close Shift oleh ${record.cashier} (Omset ${formatRp(payload.totalOmsetStruk || payload.tunai + payload.nonTunai)})`,
+      actor: closingLogin
+        ? {
+            name: closingLogin.name,
+            position: closingLogin.position,
+            shift: closingLogin.shift,
+          }
+        : {
+            name: record.cashier,
+            position: 'Kasir',
+            shift: '-',
+          },
+      flags: { clearActiveShift: true, closedOpenShiftId: openShiftId },
+      state: {
         activeShift: null,
         shifts: [record],
         auditLogs: nextClosedSnapshot.auditLogs.slice(0, 1),
       },
-      { flags: { clearActiveShift: true, closedOpenShiftId: openShiftId } }
-    );
+      adminToken: activeAdminToken,
+    }).then((res) => {
+      if (res.ok && typeof res.version === 'number') {
+        if (res.serverBootId && res.serverBootId !== liveBootIdRef.current) {
+          liveBootIdRef.current = res.serverBootId;
+          liveVersionRef.current = res.version;
+        } else if (res.version > liveVersionRef.current) {
+          liveVersionRef.current = res.version;
+        }
+        setLiveTimeLabel(formatWibShort(res.updatedAt));
+      }
+    });
+
+    void updateLivePresence({
+      clientId: liveClientIdRef.current,
+      userName: 'Portal Login',
+      position: '-',
+      shift: '-',
+    });
 
     const txt = [
       'BERITA ACARA CLOSE SHIFT',
@@ -3159,18 +4154,247 @@ export default function App() {
       ...(payload.googleFormUrl ? [`Google Form   : ${payload.googleFormUrl}`] : []),
     ].join('\n');
     setReceipt({ title: 'Berita Acara Close Shift', content: txt });
+    setWaReportTarget({ kind: 'close-shift', shift: record });
+
+    const closeCaption = buildCloseShiftWaCaption({
+      shift: record,
+      branchLabel: nextClosedSnapshot.shiftSettings?.waBranchLabel || DEFAULT_WA_BRANCH_LABEL,
+      ccTags: resolveWaCcTags(
+        nextClosedSnapshot.shiftSettings,
+        telegramStatusRef.current?.defaultCcTags
+      ),
+    });
+    void (async () => {
+      const collageSlots = [
+        { label: 'Struk Close Shift', src: record.strukPhoto || undefined },
+        { label: 'Sisa Token Listrik', src: record.tokenListrikPhoto || undefined },
+        {
+          label: 'Bukti Transfer / Form',
+          src: record.buktiTransferPhoto || record.closeSelfiePhoto || undefined,
+        },
+        { label: 'Foto CCTV', src: record.cctvPhoto || record.closeSelfiePhoto || undefined },
+      ];
+      const collageUrl = await buildWaCollageDataUrl(collageSlots).catch(() => null);
+      const fallbackImages = collageSlots
+        .filter((s) => s.src && s.src.startsWith('data:image/'))
+        .map((s, idx) => ({
+          dataUrl: s.src as string,
+          fileName: `CloseShift_${cleanFileName(record.id)}_${idx + 1}.jpg`,
+        }));
+      await triggerAutoTelegramReport({
+        reportKind: 'close-shift',
+        caption: closeCaption,
+        images: collageUrl
+          ? [
+              {
+                dataUrl: collageUrl,
+                fileName: `Laporan_Close_Shift_${cleanFileName(record.id)}_Kolase.jpg`,
+              },
+            ]
+          : fallbackImages,
+        label: 'Laporan Close Shift',
+      });
+    })();
+
+    const syncStarted =
+      gasConfigRef.current.url && navigator.onLine
+        ? runBackgroundSync(nextClosedSnapshot, {
+            successMessage: `Close Shift & ${activityCount} aktivitas berhasil disinkronkan ke Sheets & Drive.`,
+            failureMessage: 'Close Shift tersimpan lokal (antre sinkron saat Cloud Sync siap).',
+          })
+        : Promise.resolve(false);
+
+    if (activeAdminToken) {
+      setAdminToken(null);
+      adminTokenRef.current = null;
+      setAdminUsername(null);
+      void syncStarted.finally(() => {
+        void fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${activeAdminToken}` },
+        }).catch(() => {});
+      });
+    }
+    setRole('kasir');
 
     if (gasConfigRef.current.url && navigator.onLine) {
       notify(
-        `Close Shift (${activityCount} aktivitas) tersimpan. Menyinkronkan ke Sheets & Drive...`,
+        `Close Shift (${activityCount} aktivitas) tersimpan & akun otomatis keluar. Menyinkronkan ke Sheets & Drive...`,
         'info'
       );
-      void runBackgroundSync(nextClosedSnapshot, {
-        successMessage: `Close Shift & ${activityCount} aktivitas berhasil disinkronkan ke Sheets & Drive.`,
-        failureMessage: 'Close Shift tersimpan lokal (antre sinkron saat Cloud Sync siap).',
-      });
     } else {
-      notify(`Close Shift (${activityCount} aktivitas) & 5 foto bukti tersimpan (siap sinkron ke Drive & Sheets).`);
+      notify(
+        `Close Shift (${activityCount} aktivitas) tersimpan & akun otomatis keluar (siap sinkron ke Drive & Sheets).`
+      );
+    }
+  };
+
+  const resolveOpenShiftAttendanceRecord = (shift: ActiveShift): AttendanceRecord => {
+    const openMs = new Date(shift.openedAt).getTime();
+    const matched = state.attendance.find(
+      (a) =>
+        a.employeeName.trim().toLowerCase() === shift.openedBy.trim().toLowerCase() &&
+        (a.status === 'Masuk' || a.status === 'Hadir') &&
+        Boolean(a.timestampISO) &&
+        Math.abs(new Date(a.timestampISO).getTime() - openMs) < 6 * 3600 * 1000
+    );
+    if (matched) {
+      return {
+        ...matched,
+        photo: matched.photo || shift.selfiePhoto || '',
+      };
+    }
+    return {
+      id: `ATT-OPN-${shift.id}`,
+      employeeId: 'KDKMP',
+      employeeName: shift.openedBy,
+      status: 'Masuk',
+      timestampISO: shift.openedAt,
+      timestampText: shift.photoTimestamp || formatDateTimeID(shift.openedAt),
+      location: shift.alamat || 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      lat: shift.lat ?? null,
+      lng: shift.lng ?? null,
+      alamat: shift.alamat || '',
+      note: shift.catatanPenting || shift.catatan || 'Absensi Open Shift',
+      photo: shift.selfiePhoto || '',
+      syncStatus: 'synced',
+    };
+  };
+
+  const resolveCloseShiftAttendanceRecord = (shift: ShiftRecord): AttendanceRecord => {
+    const closeIso = shift.periodEnd || shift.date;
+    const closeMs = new Date(closeIso).getTime();
+    const cleanedCashier = (shift.cashier || '').replace(/\s*\(Ditutup Admin:.*\)$/i, '').trim();
+    const matched = state.attendance.find(
+      (a) =>
+        a.employeeName.trim().toLowerCase() === cleanedCashier.toLowerCase() &&
+        a.status === 'Pulang' &&
+        Boolean(a.timestampISO) &&
+        Math.abs(new Date(a.timestampISO).getTime() - closeMs) < 6 * 3600 * 1000
+    );
+    if (matched) {
+      return {
+        ...matched,
+        photo: matched.photo || shift.closeSelfiePhoto || '',
+      };
+    }
+    return {
+      id: `ATT-CLS-${shift.id}`,
+      employeeId: 'KDKMP',
+      employeeName: cleanedCashier || shift.cashier || 'Kasir',
+      status: 'Pulang',
+      timestampISO: closeIso,
+      timestampText: formatDateTimeID(closeIso),
+      location: 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      lat: null,
+      lng: null,
+      alamat: '',
+      note: shift.catatanPenting || shift.alasan || 'Absensi Close Shift',
+      photo: shift.closeSelfiePhoto || '',
+      syncStatus: 'synced',
+    };
+  };
+
+  const handleShareWaAttendance = async (rec: AttendanceRecord) => {
+    if (!isAdminAuthenticated) {
+      notify('Hanya Admin atau Manager yang dapat membagikan laporan absensi ke WhatsApp.', 'warning');
+      return;
+    }
+    const matchedEmp = (state.employees || []).find(
+      (e) => e.name.trim().toLowerCase() === rec.employeeName.trim().toLowerCase()
+    );
+    const caption = buildAttendanceWaCaption({
+      attendanceType: rec.status,
+      employeeName: rec.employeeName,
+      employeeRole: matchedEmp?.role,
+      managerName: resolveWaManagerName(state.employees || [], state.shiftSettings),
+      workDayCount: countEmployeeWorkDays(
+        state.attendance,
+        rec.employeeName,
+        rec.timestampISO,
+        matchedEmp
+      ),
+      timestampISO: rec.timestampISO,
+      branchSlug: state.shiftSettings?.waBranchSlug || DEFAULT_WA_BRANCH_SLUG,
+      ccTags: resolveWaCcTags(state.shiftSettings, telegramDefaultCc),
+      note: rec.note,
+    });
+    const fileBase = `Absen_${cleanFileName(rec.status)}_${cleanFileName(rec.employeeName)}`;
+    const images =
+      rec.photo && rec.photo.startsWith('data:image/')
+        ? [{ dataUrl: rec.photo, fileName: `${fileBase}.jpg` }]
+        : [];
+    const res = await shareToWhatsAppNative({
+      title: 'Report Absen Daily KDKMP',
+      text: caption,
+      images,
+    });
+    if (res.ok) {
+      notify('Laporan absensi & foto siap dibagikan ke WhatsApp.', 'success');
+    } else if (res.reason === 'unsupported') {
+      await copyToClipboard(caption);
+      setWaReportTarget({ kind: 'attendance', record: rec });
+      notify(
+        'Teks laporan WA disalin. Perangkat desktop tidak mendukung kirim gambar langsung — gunakan tombol WhatsApp Web atau Unduh Foto.',
+        'info'
+      );
+    } else if (res.reason === 'error') {
+      notify('Gagal membuka menu Bagikan WA. Coba lewat tombol Telegram untuk salin teks & foto.', 'warning');
+    }
+  };
+
+  const handleOpenWaAttendance = (rec: AttendanceRecord) => {
+    if (!isAdminAuthenticated) {
+      notify('Hanya Admin atau Manager yang dapat membuka laporan absensi karyawan.', 'warning');
+      return;
+    }
+    setWaReportTarget({ kind: 'attendance', record: rec });
+  };
+
+  const handleShareWaShiftReport = async (sh: ShiftRecord) => {
+    const caption = buildCloseShiftWaCaption({
+      shift: sh,
+      branchLabel: state.shiftSettings?.waBranchLabel || DEFAULT_WA_BRANCH_LABEL,
+      ccTags: resolveWaCcTags(state.shiftSettings, telegramDefaultCc),
+    });
+    const fileBase = `Laporan_Close_Shift_${cleanFileName(sh.id)}`;
+    const photoSlots = [
+      { label: 'Struk Close Shift', src: sh.strukPhoto || undefined },
+      { label: 'Sisa Token Listrik', src: sh.tokenListrikPhoto || undefined },
+      {
+        label: 'Bukti Transfer / Form',
+        src: sh.buktiTransferPhoto || sh.closeSelfiePhoto || undefined,
+      },
+      { label: 'Foto CCTV', src: sh.cctvPhoto || sh.closeSelfiePhoto || undefined },
+    ];
+    const images = photoSlots
+      .filter((s) => s.src && s.src.startsWith('data:image/'))
+      .map((s, idx) => ({
+        dataUrl: s.src as string,
+        fileName: `${fileBase}_${idx + 1}_${cleanFileName(s.label)}.jpg`,
+      }));
+
+    const res = await shareToWhatsAppNative({
+      title: 'Laporan Close Shift KDKMP',
+      text: caption,
+      images,
+    });
+    if (res.ok) {
+      notify(
+        images.length > 0
+          ? `Laporan Close Shift & ${images.length} foto terpisah siap dibagikan ke WhatsApp.`
+          : 'Laporan Close Shift siap dibagikan ke WhatsApp.',
+        'success'
+      );
+    } else if (res.reason === 'unsupported') {
+      await copyToClipboard(caption);
+      setWaReportTarget({ kind: 'close-shift', shift: sh });
+      notify(
+        'Teks laporan WA disalin. Perangkat desktop tidak mendukung kirim gambar langsung — gunakan tombol WhatsApp Web atau Unduh Foto.',
+        'info'
+      );
+    } else if (res.reason === 'error') {
+      notify('Gagal membuka menu Bagikan WA. Coba lewat tombol Laporan Telegram untuk salin teks & foto.', 'warning');
     }
   };
 
@@ -3227,6 +4451,280 @@ export default function App() {
     notify('Arsip laporan dihapus.', 'info');
   };
 
+  // Load server-tracked report export status whenever Admin is authenticated
+  useEffect(() => {
+    if (!isAdminAuthenticated || !adminToken) {
+      setReportExportStatusLoaded(false);
+      autoExportAttemptedKeyRef.current = '';
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/reports/export-status', {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          autoExportEnabled?: ReportExportStatus['autoExportEnabled'];
+          exportedPeriods?: ReportExportStatus['exportedPeriods'];
+        };
+        if (!cancelled && json.ok && json.autoExportEnabled && json.exportedPeriods) {
+          setReportExportStatus({
+            autoExportEnabled: json.autoExportEnabled,
+            exportedPeriods: json.exportedPeriods,
+          });
+          setReportExportStatusLoaded(true);
+        }
+      } catch {
+        // Keep unloaded if offline; auto-export will wait until online & synced
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminAuthenticated, adminToken]);
+
+  const handleGenerateReportAiAnalysis = useCallback(
+    async (
+      data: ComprehensiveReportData
+    ): Promise<{ ok: true; analysis: ReportAiAnalysis } | { ok: false; error: string }> => {
+      const token = adminTokenRef.current;
+      if (!token) {
+        return { ok: false, error: 'Sesi Admin diperlukan untuk menjalankan analisis AI.' };
+      }
+      try {
+        const res = await fetch('/api/reports/ai-analysis', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            period: data.period,
+            label: data.label,
+            displayRange: data.displayRange,
+            metrics: buildReportAiMetrics(data),
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          analysis?: ReportAiAnalysis;
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.analysis) {
+          return {
+            ok: false,
+            error: json.error || `Gagal menjalankan analisis AI (HTTP ${res.status}).`,
+          };
+        }
+        return { ok: true, analysis: json.analysis };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? `Koneksi ke server AI gagal: ${err.message}`
+              : 'Koneksi ke server AI gagal.',
+        };
+      }
+    },
+    []
+  );
+
+  const handleToggleAutoExport = useCallback(
+    async (period: ReportPeriod, enabled: boolean) => {
+      const token = adminTokenRef.current;
+      if (!token) {
+        notify('Hanya Admin yang dapat mengubah jadwal ekspor otomatis.', 'warning');
+        return;
+      }
+      try {
+        const res = await fetch('/api/reports/auto-settings', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ period, enabled }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          autoExportEnabled?: ReportExportStatus['autoExportEnabled'];
+          exportedPeriods?: ReportExportStatus['exportedPeriods'];
+          error?: string;
+        };
+        if (!res.ok || !json.ok || !json.autoExportEnabled || !json.exportedPeriods) {
+          notify(json.error || 'Gagal menyimpan pengaturan ekspor otomatis.', 'error');
+          return;
+        }
+        setReportExportStatus({
+          autoExportEnabled: json.autoExportEnabled,
+          exportedPeriods: json.exportedPeriods,
+        });
+        notify(
+          `Ekspor otomatis laporan ${period} ${enabled ? 'diaktifkan' : 'dinonaktifkan'}.`,
+          'info'
+        );
+      } catch {
+        notify('Gagal terhubung ke server untuk menyimpan pengaturan.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const handleMarkReportExported = useCallback(
+    async (
+      period: ReportPeriod,
+      label: string,
+      mode: 'manual' | 'auto',
+      hasAi: boolean,
+      formats: Array<'pdf' | 'excel' | 'archive'>
+    ) => {
+      const token = adminTokenRef.current;
+      if (!token) return;
+      try {
+        const res = await fetch('/api/reports/mark-exported', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ period, label, mode, hasAi, formats }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          autoExportEnabled?: ReportExportStatus['autoExportEnabled'];
+          exportedPeriods?: ReportExportStatus['exportedPeriods'];
+        };
+        if (res.ok && json.ok && json.autoExportEnabled && json.exportedPeriods) {
+          setReportExportStatus({
+            autoExportEnabled: json.autoExportEnabled,
+            exportedPeriods: json.exportedPeriods,
+          });
+        }
+      } catch {
+        // Ignore silent status persistence error while offline
+      }
+    },
+    []
+  );
+
+  // Automatic Export Scheduler: exports most recently completed week/month/year if Admin hasn't exported manually
+  useEffect(() => {
+    if (!ready || !isAdminAuthenticated || !reportExportStatusLoaded || readOnly) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const todayKey = getWibDateKey();
+    const attemptSignature = `${adminToken ? adminToken.slice(0, 8) : ''}:${todayKey}`;
+    if (autoExportAttemptedKeyRef.current === attemptSignature) return;
+
+    const pendingTargets = (['mingguan', 'bulanan', 'tahunan'] as const)
+      .filter((p) => reportExportStatus.autoExportEnabled[p])
+      .map((p) => getLastCompletedPeriodRef(p))
+      .filter((target) => !reportExportStatus.exportedPeriods[`${target.period}:${target.label}`]);
+
+    if (pendingTargets.length === 0) {
+      autoExportAttemptedKeyRef.current = attemptSignature;
+      return;
+    }
+
+    autoExportAttemptedKeyRef.current = attemptSignature;
+    let cancelled = false;
+
+    (async () => {
+      setAutoExportRunning(true);
+      const exportedLabels: string[] = [];
+      let aiFailedReason = '';
+
+      for (const target of pendingTargets) {
+        if (cancelled) break;
+        const data = computeComprehensiveReportData(stateRef.current, target.period, target.ref, {
+          includeAudit: true,
+          exportMode: 'auto',
+        });
+
+        let aiAnalysis: ReportAiAnalysis | null = null;
+        const aiRes = await handleGenerateReportAiAnalysis(data);
+        if (aiRes.ok) {
+          aiAnalysis = aiRes.analysis;
+        } else if (!aiFailedReason) {
+          aiFailedReason = aiRes.error;
+        }
+
+        const archiveId = genIdempotencyKey('ARS');
+        const autoArchive: ReportArchive = {
+          id: archiveId,
+          periode: data.period,
+          label: data.label,
+          rentangTanggal: data.displayRange,
+          kpi: data.kpi,
+          details: data.details,
+          aiAnalysis: aiAnalysis || undefined,
+          exportMode: 'auto',
+          autoSummary: aiAnalysis
+            ? `Auto-export dengan analisis AI (skor ${aiAnalysis.skorKesehatan}/100)`
+            : 'Auto-export PDF & Excel (analisis AI belum tersedia)',
+          waktuDibuat: new Date().toISOString(),
+          dibuatOleh: 'sistem-otomatis',
+          syncStatus: 'pending',
+        };
+
+        const next = appendAudit(
+          { ...stateRef.current, reportArchives: [autoArchive, ...stateRef.current.reportArchives] },
+          'Auto-Export Laporan',
+          archiveId,
+          `Ekspor otomatis ${data.period} (${data.label}) PDF & Excel${aiAnalysis ? ' + AI' : ''}`,
+          'admin'
+        );
+        stateRef.current = next;
+        setState(next);
+        emitLiveDelta('archive', `Auto-export laporan ${data.period} (${data.label})`, {
+          reportArchives: [autoArchive],
+          auditLogs: next.auditLogs.slice(0, 1),
+        });
+
+        exportExecutiveReportToExcel(data, aiAnalysis);
+        exportExecutiveReportToPdf(data, aiAnalysis);
+        await handleMarkReportExported(
+          data.period,
+          data.label,
+          'auto',
+          Boolean(aiAnalysis),
+          ['pdf', 'excel', 'archive']
+        );
+        exportedLabels.push(`${data.period} (${data.label})`);
+      }
+
+      if (!cancelled) {
+        setAutoExportRunning(false);
+        if (exportedLabels.length > 0) {
+          notify(
+            `Sistem mengekspor otomatis PDF & Excel untuk: ${exportedLabels.join(', ')}.${
+              aiFailedReason ? ` (Catatan AI: ${aiFailedReason})` : ''
+            }`,
+            aiFailedReason ? 'warning' : 'success'
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    ready,
+    isAdminAuthenticated,
+    adminToken,
+    reportExportStatusLoaded,
+    reportExportStatus,
+    readOnly,
+    handleGenerateReportAiAnalysis,
+    handleMarkReportExported,
+    notify,
+  ]);
+
   // Exports & Imports
   const handleExportExcel = () => {
     exportAllToExcel(state);
@@ -3245,7 +4743,7 @@ export default function App() {
   const handleExportJson = () => {
     triggerDownloadBlob(
       new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }),
-      `KDKMP_Gintangan_${new Date().toISOString().slice(0, 10)}.json`
+      `KDKMP_Gintangan_${getWibDateKey()}.json`
     );
     notify('Backup JSON berhasil diunduh.');
   };
@@ -3287,16 +4785,22 @@ export default function App() {
     const next: AppState = { ...fresh, activeLogin: preservedLogin };
     stateRef.current = next;
     setState(next);
-    void saveStoredState({ ...next, activeLogin: null });
+    void saveStoredState(next);
     setConfirmResetOpen(false);
     const { activeLogin: _omitLogin, ...resetPayload } = fresh;
     emitLiveDelta('reset', 'Data bersama direset Admin', resetPayload, { flags: { reset: true } });
     notify('Data lokal & server live dikembalikan ke data awal.', 'info');
   };
 
-  const handlePortalLogin = (payload: PortalLoginPayload) => {
+  const handlePortalLogin = async (
+    payload: PortalLoginPayload,
+    options?: { takeover?: boolean }
+  ): Promise<PortalLoginResult> => {
     const cleanedShift = normalizeScheduleShift(payload.shift);
     const todayKey = getWibDateKey(payload.timestampISO);
+    const matchedEmployee = stateRef.current.employees.find(
+      (e) => e.name.trim().toLowerCase() === payload.name.trim().toLowerCase()
+    );
     const latestCheckInToday = stateRef.current.attendance.find(
       (a) =>
         a.employeeName.trim().toLowerCase() === payload.name.trim().toLowerCase() &&
@@ -3332,6 +4836,7 @@ export default function App() {
 
     try {
       localStorage.setItem('kdkmp_last_employee_name', payload.name);
+      // Do not overwrite last name when checking out other account if needed
     } catch {
       // ignore
     }
@@ -3354,6 +4859,26 @@ export default function App() {
       setState(nextSnapshot);
 
       const willSyncCloud = Boolean(gasConfigRef.current.url && navigator.onLine);
+      const workDayCount = countEmployeeWorkDays(
+        nextSnapshot.attendance,
+        payload.name,
+        attendanceEntry.timestampISO,
+        matchedEmployee
+      );
+      const waCaption = buildAttendanceWaCaption({
+        attendanceType: payload.attendanceType,
+        employeeName: payload.name,
+        employeeRole: matchedEmployee?.role || payload.position,
+        managerName: resolveWaManagerName(nextSnapshot.employees, nextSnapshot.shiftSettings),
+        workDayCount,
+        timestampISO: attendanceEntry.timestampISO,
+        branchSlug: nextSnapshot.shiftSettings?.waBranchSlug || DEFAULT_WA_BRANCH_SLUG,
+        ccTags: resolveWaCcTags(
+          nextSnapshot.shiftSettings,
+          telegramStatusRef.current?.defaultCcTags
+        ),
+        note: payload.catatanPenting,
+      });
       setPortalReceipt({
         id: attId,
         name: payload.name,
@@ -3369,9 +4894,27 @@ export default function App() {
         syncLabel: willSyncCloud
           ? 'Tersimpan & menyinkronkan ke Google Sheets & Drive'
           : 'Tersimpan lokal (antre sinkron Cloud)',
+        photo: payload.photo,
+        workDayCount,
+        waCaption,
       });
       setPortalDefaultMode('Masuk');
       setPortalDefaultName(payload.name);
+
+      void triggerAutoTelegramReport({
+        reportKind: 'attendance',
+        caption: waCaption,
+        images:
+          payload.photo && payload.photo.startsWith('data:image/')
+            ? [
+                {
+                  dataUrl: payload.photo,
+                  fileName: `Absen_${cleanFileName(payload.attendanceType)}_${cleanFileName(payload.name)}.jpg`,
+                },
+              ]
+            : [],
+        label: `Absen ${payload.attendanceType} (${payload.name})`,
+      });
 
       void updateLivePresence({
         clientId: liveClientIdRef.current,
@@ -3397,7 +4940,7 @@ export default function App() {
       } else {
         notify(`Absen ${payload.attendanceType} ${payload.name} tercatat.`, 'success');
       }
-      return;
+      return { ok: true };
     }
 
     // Masuk / Login Flow: record BOTH LoginLog + AttendanceRecord + enter dashboard
@@ -3429,6 +4972,33 @@ export default function App() {
       setAdminToken(null);
       adminTokenRef.current = null;
       setAdminUsername(null);
+    }
+
+    // Enforce server-authoritative single-device session lock BEFORE entering dashboard
+    const claimRes = await claimAccountSession({
+      name: payload.name,
+      position: payload.position,
+      shift: cleanedShift,
+      loginId: id,
+      deviceId: deviceIdRef.current,
+      deviceLabel: getDeviceLabel(),
+      sessionToken: sessionTokenRef.current || undefined,
+      takeover: options?.takeover,
+      adminToken: adminTokenRef.current,
+    });
+    if (!claimRes.ok) {
+      return {
+        ok: false,
+        code: claimRes.code,
+        error:
+          claimRes.error ||
+          'Akun ini sedang login di perangkat lain. Satu akun hanya dapat login di 1 perangkat.',
+        activeSession: claimRes.activeSession,
+      };
+    }
+    sessionTokenRef.current = claimRes.sessionToken || '';
+    if (Array.isArray(claimRes.activeSessions)) {
+      setActiveSessions(claimRes.activeSessions);
     }
 
     const nextRole: Role =
@@ -3487,6 +5057,50 @@ export default function App() {
     stateRef.current = nextSnapshot;
     setState(nextSnapshot);
     setActiveTab('dashboard');
+    saveDeviceSession({
+      activeLogin: loginEntry,
+      role: 'kasir',
+      activeTab: 'dashboard',
+      deviceId: deviceIdRef.current,
+      sessionToken: sessionTokenRef.current || undefined,
+      savedAt: new Date().toISOString(),
+    });
+    void saveStoredState(nextSnapshot);
+
+    const checkInWorkDays = countEmployeeWorkDays(
+      nextSnapshot.attendance,
+      payload.name,
+      attendanceEntry.timestampISO,
+      matchedEmployee
+    );
+    const checkInCaption = buildAttendanceWaCaption({
+      attendanceType: 'Masuk',
+      employeeName: payload.name,
+      employeeRole: matchedEmployee?.role || payload.position,
+      managerName: resolveWaManagerName(nextSnapshot.employees, nextSnapshot.shiftSettings),
+      workDayCount: checkInWorkDays,
+      timestampISO: attendanceEntry.timestampISO,
+      branchSlug: nextSnapshot.shiftSettings?.waBranchSlug || DEFAULT_WA_BRANCH_SLUG,
+      ccTags: resolveWaCcTags(
+        nextSnapshot.shiftSettings,
+        telegramStatusRef.current?.defaultCcTags
+      ),
+      note: payload.catatanPenting,
+    });
+    void triggerAutoTelegramReport({
+      reportKind: 'attendance',
+      caption: checkInCaption,
+      images:
+        payload.photo && payload.photo.startsWith('data:image/')
+          ? [
+              {
+                dataUrl: payload.photo,
+                fileName: `Absen_Masuk_${cleanFileName(payload.name)}.jpg`,
+              },
+            ]
+          : [],
+      label: `Absen Masuk (${payload.name})`,
+    });
 
     void updateLivePresence({
       clientId: liveClientIdRef.current,
@@ -3547,10 +5161,20 @@ export default function App() {
         timingEval.onTime ? 'success' : 'warning'
       );
     }
+    return { ok: true };
   };
 
   const handlePortalLogout = (options?: { presetCheckOut?: boolean }) => {
+    if (mustCloseShiftToExit) {
+      setActiveTab('close-shift');
+      setMobileMenuOpen(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      notify('Shift masih aktif. Selesaikan Close Shift terlebih dahulu untuk keluar dari akun.', 'warning');
+      return;
+    }
     const activeLogin = stateRef.current.activeLogin;
+    const prevSessionToken = sessionTokenRef.current;
+    sessionTokenRef.current = '';
     if (options?.presetCheckOut && activeLogin) {
       setPortalDefaultMode('Pulang');
       setPortalDefaultName(activeLogin.name);
@@ -3560,6 +5184,13 @@ export default function App() {
       setPortalReceipt(null);
     }
     if (activeLogin) {
+      void releaseAccountSession({
+        name: activeLogin.name,
+        deviceId: deviceIdRef.current,
+        sessionToken: prevSessionToken || undefined,
+        loginId: activeLogin.id,
+        adminToken: adminTokenRef.current,
+      });
       const next = appendAudit(
         stateRef.current,
         'Logout Portal',
@@ -3570,6 +5201,8 @@ export default function App() {
       const nextCleared = { ...next, activeLogin: null };
       stateRef.current = nextCleared;
       setState(nextCleared);
+      saveDeviceSession(null);
+      void saveStoredState(nextCleared);
       emitLiveDelta('logout', `${activeLogin.name} keluar dari portal`, {
         auditLogs: next.auditLogs.slice(0, 1),
       });
@@ -3580,7 +5213,10 @@ export default function App() {
       const nextCleared = { ...stateRef.current, activeLogin: null };
       stateRef.current = nextCleared;
       setState(nextCleared);
+      saveDeviceSession(null);
+      void saveStoredState(nextCleared);
     }
+    setActiveTab('dashboard');
     void updateLivePresence({
       clientId: liveClientIdRef.current,
       userName: 'Portal Login',
@@ -3629,18 +5265,56 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-slate-50 p-6">
-        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 flex flex-col items-center gap-3 text-sm font-medium text-slate-600 shadow-sm">
+      <div className="min-h-dvh flex items-center justify-center bg-[#f6f6f7] p-6">
+        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 flex flex-col items-center gap-3 text-sm font-medium text-slate-600">
           <img
             src="/icons/icon-192x192.png"
             alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
-            className="w-16 h-16 rounded-full object-contain bg-white shadow-sm"
+            className="w-14 h-14 rounded-full object-contain bg-white ring-1 ring-slate-200"
           />
-          <span>Memuat data KDKMP Gintangan Blimbingsari, Banyuwangi...</span>
+          <span>Memuat data KDKMP Gintangan...</span>
         </div>
       </div>
     );
   }
+
+  const sharedPostActionModals = (
+    <>
+      <ReceiptModal
+        open={Boolean(receipt) && !waReportTarget}
+        title={receipt?.title || 'Dokumen'}
+        content={receipt?.content || ''}
+        onClose={() => setReceipt(null)}
+        onPrint={triggerPrint}
+        onNotify={notify}
+      />
+
+      <WhatsAppReportModal
+        open={Boolean(waReportTarget)}
+        target={waReportTarget}
+        employees={state.employees || []}
+        attendance={state.attendance}
+        shiftSettings={state.shiftSettings}
+        isAdmin={isAdminAuthenticated}
+        adminToken={isAdminAuthenticated ? adminToken : null}
+        onClose={() => setWaReportTarget(null)}
+        onSaveWaSettings={(patch) => handleSaveShiftSettings(patch, 'Pengaturan Laporan Telegram')}
+        onNotify={notify}
+      />
+
+      <PhotoModal
+        src={photoPreview?.src || ''}
+        title={photoPreview?.title || ''}
+        onClose={() => setPhotoPreview(null)}
+        onNotify={notify}
+      />
+
+      {/* Thermal print container (React rendered — zero innerHTML) */}
+      <div id="print-root" className="hidden">
+        <pre className="whitespace-pre-wrap m-0">{printContent}</pre>
+      </div>
+    </>
+  );
 
   if (!state.activeLogin) {
     let lastName = '';
@@ -3681,6 +5355,7 @@ export default function App() {
           onLogin={handlePortalLogin}
           onNotify={notify}
         />
+        {sharedPostActionModals}
         <OfflineIndicator />
         {toastLayer}
       </>
@@ -3688,117 +5363,32 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh flex bg-slate-50 text-slate-900">
+    <div className="min-h-dvh flex bg-[#f6f6f7] text-slate-900">
       {/* Desktop Sidebar */}
       <aside
         aria-label="Navigasi Desktop"
         className="hidden md:flex fixed inset-y-0 left-0 z-30 w-64 flex-col border-r border-slate-200/90 bg-white"
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-100">
+        <div className="flex items-center gap-3 px-4 h-16 border-b border-slate-100 shrink-0">
           <img
             src="/icons/icon-192x192.png"
             alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
-            className="w-10 h-10 rounded-full object-contain bg-white ring-1 ring-slate-200/80 shrink-0"
+            className="w-9 h-9 rounded-full object-contain bg-white ring-1 ring-slate-200 shrink-0"
           />
           <div className="min-w-0">
             <h1 className="text-sm font-bold text-slate-900 truncate leading-tight">KDKMP Gintangan</h1>
-            <p className="text-[11px] text-slate-500 truncate">Blimbingsari, Banyuwangi</p>
+            <p className="text-xs text-slate-500 truncate">Blimbingsari, Banyuwangi</p>
           </div>
         </div>
 
-        <div className="px-3.5 py-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5">
-          <div className="flex items-center gap-2.5">
-            {state.activeLogin.photo ? (
-              <button
-                type="button"
-                onClick={() =>
-                  setPhotoPreview({
-                    src: state.activeLogin?.photo || '',
-                    title: `Login_${state.activeLogin?.name || 'Petugas'}`,
-                  })
-                }
-                className="w-9 h-9 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-white"
-              >
-                <img
-                  src={state.activeLogin.photo}
-                  alt={state.activeLogin.name}
-                  className="w-full h-full object-cover"
-                />
-              </button>
-            ) : (
-              <div className="w-9 h-9 rounded-lg bg-red-100 text-red-800 text-xs font-bold flex items-center justify-center shrink-0">
-                {state.activeLogin.name.slice(0, 2).toUpperCase()}
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-slate-900 truncate">{state.activeLogin.name}</p>
-              <p className="text-[11px] text-slate-500 truncate">
-                {state.activeLogin.position} · {state.activeLogin.shift}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => handlePortalLogout()}
-              title="Keluar / Ganti Petugas"
-              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-colors shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => handlePortalLogout({ presetCheckOut: true })}
-            className="w-full min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-colors"
-          >
-            <LogOut className="w-3 h-3" />
-            Absen Pulang &amp; Keluar
-          </button>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-slate-600 truncate">
-              {isAdminAuthenticated ? 'Mode Admin Aktif' : permissions.positionLabel}
-            </span>
-            {!isAdminAuthenticated && (
-              <button
-                type="button"
-                onClick={() => handleRoleChange('admin')}
-                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 transition-colors shrink-0"
-              >
-                <ShieldCheck className="w-3 h-3" />
-                Masuk Admin
-              </button>
-            )}
-          </div>
-
-          {isAdminAuthenticated && (
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setAuthModalMode('change')}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-              >
-                Ganti Pass
-              </button>
-              <button
-                type="button"
-                onClick={handleAdminLogout}
-                className="rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] font-semibold text-red-700 hover:bg-red-100 transition-colors"
-              >
-                Logout Admin
-              </button>
-            </div>
-          )}
-        </div>
-
-        <nav className="flex-1 overflow-y-auto clean-scroll px-3 py-3 space-y-4">
+        <nav className="flex-1 overflow-y-auto clean-scroll px-3 py-4 space-y-5">
           {(['Utama', 'Unit Usaha', 'Shift & Laporan'] as const).map((groupName) => {
             const groupItems = visibleNavItems.filter((item) => item.group === groupName);
             if (groupItems.length === 0) return null;
             return (
               <div key={groupName} className="space-y-1">
-                <p className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {groupName}
+                <p className="px-3 pb-1 text-xs font-medium text-slate-400">
+                  {groupName === 'Utama' ? 'Menu Utama' : groupName}
                 </p>
                 {groupItems.map((item) => {
                   const Icon = item.icon;
@@ -3811,13 +5401,13 @@ export default function App() {
                         setActiveTab(item.id);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                      className={`w-full min-h-[38px] flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors ${
                         active
-                          ? 'bg-red-50 text-red-800 ring-1 ring-red-200/70'
-                          : 'text-slate-700 hover:bg-slate-100/80 hover:text-slate-900'
+                          ? 'bg-red-50/90 text-red-900 font-semibold'
+                          : 'text-slate-700 font-medium hover:bg-slate-100/70 hover:text-slate-900'
                       }`}
                     >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-red-700' : 'text-slate-400'}`} />
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-red-800' : 'text-slate-400'}`} />
                       <span className="truncate">{item.label}</span>
                     </button>
                   );
@@ -3827,19 +5417,103 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 bg-slate-50/70 space-y-2">
+        {/* Clean Bottom Account & Utilities Dock */}
+        <div className="p-3.5 border-t border-slate-100 bg-slate-50/50 space-y-2.5 shrink-0">
+          <div className="flex items-center gap-2.5">
+            {state.activeLogin.photo ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setPhotoPreview({
+                    src: state.activeLogin?.photo || '',
+                    title: `Login_${state.activeLogin?.name || 'Petugas'}`,
+                  })
+                }
+                className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 shrink-0 bg-white"
+              >
+                <img
+                  src={state.activeLogin.photo}
+                  alt={state.activeLogin.name}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center shrink-0">
+                {state.activeLogin.name.slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-slate-900 truncate">{state.activeLogin.name}</p>
+              <p className="text-xs text-slate-500 truncate">
+                {state.activeLogin.position} · {state.activeLogin.shift}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handlePortalLogout()}
+              title={mustCloseShiftToExit ? 'Keluar akun melalui Close Shift' : 'Keluar / Ganti Petugas'}
+              className={`p-2 rounded-lg border transition-colors shrink-0 ${
+                mustCloseShiftToExit
+                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-slate-200 bg-white text-slate-500 hover:text-red-700 hover:border-red-200'
+              }`}
+            >
+              {mustCloseShiftToExit ? (
+                <StopCircle className="w-3.5 h-3.5" />
+              ) : (
+                <LogOut className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handlePortalLogout({ presetCheckOut: true })}
+              className={`flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                mustCloseShiftToExit
+                  ? 'border-red-200 bg-red-50/80 text-red-800 hover:bg-red-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 font-medium'
+              }`}
+            >
+              {mustCloseShiftToExit ? 'Close Shift' : 'Absen Pulang'}
+            </button>
+            {!isAdminAuthenticated ? (
+              <button
+                type="button"
+                onClick={() => handleRoleChange('admin')}
+                className="min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-red-800 hover:bg-red-50 hover:border-red-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Admin
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAdminLogout}
+                className="min-h-[36px] inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50/70 px-2.5 text-xs font-medium text-red-800 hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                Keluar Admin
+              </button>
+            )}
+          </div>
+
           {isAdminAuthenticated ? (
             <>
               <button
                 type="button"
                 onClick={() => setCloudModalOpen(true)}
-                className="w-full min-h-[38px] inline-flex items-center justify-between gap-2 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors"
+                className="w-full min-h-[36px] inline-flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
-                  <CloudUpload className="w-3.5 h-3.5" />
+                  <CloudUpload className="w-3.5 h-3.5 text-emerald-700" />
                   Cloud Sync
                 </span>
-                <span className="text-[11px] font-bold tabular-nums text-emerald-100">
+                <span
+                  className={`text-xs font-semibold tabular-nums ${
+                    pendingSyncCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                  }`}
+                >
                   {pendingSyncCount > 0 ? `${pendingSyncCount} antre` : 'Tersinkron'}
                 </span>
               </button>
@@ -3847,9 +5521,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSidebarToolsOpen((v) => !v)}
-                className="w-full flex items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                className="w-full flex items-center justify-between rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 transition-colors"
               >
-                <span>Ekspor, Backup &amp; Aplikasi</span>
+                <span>Ekspor, Backup &amp; Keamanan</span>
                 {sidebarToolsOpen ? (
                   <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                 ) : (
@@ -3858,13 +5532,13 @@ export default function App() {
               </button>
 
               {sidebarToolsOpen && (
-                <div className="space-y-1.5 pt-0.5">
+                <div className="space-y-1.5 pt-1">
                   <PWAInstallButton />
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={handleExportExcel}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                       Excel
@@ -3872,7 +5546,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleExportZip}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <FolderArchive className="w-3.5 h-3.5" />
                       ZIP Foto
@@ -3882,12 +5556,12 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleExportJson}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Download className="w-3 h-3" />
                       Backup
                     </button>
-                    <label className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    <label className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
                       <Upload className="w-3 h-3" />
                       Import
                       <input
@@ -3898,13 +5572,22 @@ export default function App() {
                       />
                     </label>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmResetOpen(true)}
-                    className="w-full rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                  >
-                    Reset Data Awal
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAuthModalMode('change')}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Ganti Pass
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetOpen(true)}
+                      className="rounded-lg border border-red-200 bg-red-50/70 px-2 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+                    >
+                      Reset Data
+                    </button>
+                  </div>
                 </div>
               )}
             </>
@@ -3915,21 +5598,21 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 min-w-0 md:ml-64 flex flex-col pb-24 md:pb-8">
+      <div className="flex-1 min-w-0 md:ml-64 flex flex-col pb-24 md:pb-10">
         {/* Mobile Header (compact <= 56px) */}
-        <header className="md:hidden sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 h-14 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+        <header className="md:hidden sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 h-14 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/icons/icon-192x192.png"
               alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
-              className="w-9 h-9 rounded-full object-contain bg-white ring-1 ring-slate-200/80 shrink-0"
+              className="w-8 h-8 rounded-full object-contain bg-white ring-1 ring-slate-200 shrink-0"
             />
             <div className="min-w-0 leading-tight">
-              <span className="block text-[13px] font-bold text-slate-900 truncate whitespace-nowrap">
-                KDKMP Gintangan
+              <span className="block text-xs font-bold text-slate-900 truncate whitespace-nowrap">
+                {currentMeta.short}
               </span>
-              <span className="block text-[10px] text-slate-500 truncate whitespace-nowrap">
-                {currentMeta.short} · Blimbingsari
+              <span className="block text-xs text-slate-500 truncate whitespace-nowrap">
+                {state.activeLogin.name} · {permissions.positionLabel}
               </span>
             </div>
           </div>
@@ -3940,18 +5623,12 @@ export default function App() {
                   type="button"
                   onClick={() => setLiveMonitorOpen(true)}
                   aria-label="Status koneksi live"
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold tabular-nums min-h-[36px] whitespace-nowrap ${
-                    liveStatus === 'connected'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                      : liveStatus === 'offline'
-                        ? 'border-slate-200 bg-slate-100 text-slate-600'
-                        : 'border-amber-200 bg-amber-50 text-amber-800'
-                  }`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 tabular-nums min-h-[36px] whitespace-nowrap"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
                       liveStatus === 'connected'
-                        ? 'bg-emerald-500 animate-pulse'
+                        ? 'bg-emerald-600'
                         : liveStatus === 'offline'
                           ? 'bg-slate-400'
                           : 'bg-amber-500'
@@ -3962,22 +5639,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCloudModalOpen(true)}
-                  className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white min-h-[36px] whitespace-nowrap tabular-nums"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 min-h-[36px] whitespace-nowrap tabular-nums"
                 >
                   Sync{pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}
                 </button>
               </>
             ) : (
-              <span
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold min-h-[36px] whitespace-nowrap ${
-                  liveStatus === 'connected'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 bg-slate-100 text-slate-600'
-                }`}
-              >
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-600 min-h-[36px] whitespace-nowrap">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    liveStatus === 'connected' ? 'bg-emerald-500' : 'bg-slate-400'
+                    liveStatus === 'connected' ? 'bg-emerald-600' : 'bg-slate-400'
                   }`}
                 />
                 {liveStatus === 'connected' ? 'Online' : 'Offline'}
@@ -3994,29 +5665,25 @@ export default function App() {
           </div>
         </header>
 
-        {/* Mobile Compact Context Strip (scrolls cleanly with page) */}
-        <div className="md:hidden flex items-center justify-between gap-2 px-3.5 py-2 border-b border-slate-200/80 bg-slate-100/70 text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-slate-800 truncate">{state.activeLogin.name}</span>
-            <span className="text-slate-400" aria-hidden="true">·</span>
-            <span className="text-[11px] font-semibold text-slate-600 truncate">
-              {permissions.positionLabel}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
+        {/* Mobile Compact Quick Action Strip (scrolls with page, never sticky) */}
+        <div className="md:hidden flex items-center justify-between gap-2 px-4 py-2 border-b border-slate-200/70 bg-white/70 text-xs">
+          <span className="text-slate-600 truncate">
+            Shift: <strong className="text-slate-900">{state.activeLogin.shift}</strong>
+          </span>
+          <div className="flex items-center gap-3 shrink-0">
             {isAdminAuthenticated ? (
               <button
                 type="button"
                 onClick={handleAdminLogout}
-                className="text-[11px] font-semibold text-red-700 whitespace-nowrap"
+                className="text-xs font-medium text-red-700 whitespace-nowrap"
               >
-                Logout Admin
+                Keluar Admin
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => handleRoleChange('admin')}
-                className="text-[11px] font-bold text-red-700 whitespace-nowrap"
+                className="text-xs font-semibold text-red-800 whitespace-nowrap"
               >
                 Masuk Admin
               </button>
@@ -4024,39 +5691,41 @@ export default function App() {
             <button
               type="button"
               onClick={() => handlePortalLogout({ presetCheckOut: true })}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 whitespace-nowrap"
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs whitespace-nowrap ${
+                mustCloseShiftToExit
+                  ? 'border-red-200 bg-red-50 font-semibold text-red-800'
+                  : 'border-slate-200 bg-white font-medium text-slate-700'
+              }`}
             >
-              <LogOut className="w-3 h-3" />
-              Pulang &amp; Keluar
+              {mustCloseShiftToExit ? (
+                <StopCircle className="w-3 h-3" />
+              ) : (
+                <LogOut className="w-3 h-3" />
+              )}
+              {mustCloseShiftToExit ? 'Close Shift' : 'Pulang'}
             </button>
           </div>
         </div>
 
         {/* Desktop Header */}
-        <header className="hidden md:flex sticky top-0 z-20 items-center justify-between gap-6 px-7 h-16 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
+        <header className="hidden md:flex sticky top-0 z-20 items-center justify-between gap-8 px-7 h-16 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
           <div className="min-w-0">
-            <h2 className="text-base lg:text-lg font-bold text-slate-900 truncate">{currentMeta.label}</h2>
+            <h2 className="text-base font-bold text-slate-900 truncate">{currentMeta.label}</h2>
             <p className="text-xs text-slate-500 truncate">{currentMeta.desc}</p>
           </div>
-          <div className="flex items-center gap-4 shrink-0 text-xs">
+          <div className="flex items-center gap-5 shrink-0 text-xs">
             {isAdminAuthenticated ? (
               <>
                 <button
                   type="button"
                   onClick={() => setLiveMonitorOpen(true)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold tabular-nums whitespace-nowrap transition-colors ${
-                    liveStatus === 'connected'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                      : liveStatus === 'reconnecting' || liveStatus === 'connecting'
-                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                        : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 tabular-nums whitespace-nowrap transition-colors"
                   title="Buka pantauan pengguna online, absensi, dan aktivitas live"
                 >
                   <span
                     className={`w-2 h-2 rounded-full ${
                       liveStatus === 'connected'
-                        ? 'bg-emerald-500 animate-pulse'
+                        ? 'bg-emerald-600'
                         : liveStatus === 'reconnecting' || liveStatus === 'connecting'
                           ? 'bg-amber-500'
                           : 'bg-slate-400'
@@ -4072,7 +5741,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCloudModalOpen(true)}
-                  className={`font-semibold tabular-nums whitespace-nowrap hover:underline ${
+                  className={`font-medium tabular-nums whitespace-nowrap hover:underline ${
                     pendingSyncCount > 0 ? 'text-amber-700' : 'text-emerald-700'
                   }`}
                 >
@@ -4080,19 +5749,11 @@ export default function App() {
                 </button>
               </>
             ) : (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold whitespace-nowrap ${
-                  liveStatus === 'connected'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : liveStatus === 'offline'
-                      ? 'border-slate-200 bg-slate-100 text-slate-600'
-                      : 'border-amber-200 bg-amber-50 text-amber-800'
-                }`}
-              >
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 whitespace-nowrap">
                 <span
                   className={`w-2 h-2 rounded-full ${
                     liveStatus === 'connected'
-                      ? 'bg-emerald-500'
+                      ? 'bg-emerald-600'
                       : liveStatus === 'offline'
                         ? 'bg-slate-400'
                         : 'bg-amber-500'
@@ -4105,14 +5766,14 @@ export default function App() {
                     : 'Menghubungkan...'}
               </span>
             )}
-            <div className="text-right tabular-nums whitespace-nowrap border-l border-slate-200 pl-4">
-              <p className="font-bold text-slate-900">{clockText}</p>
-              <p className="text-[11px] text-slate-500">{dateText}</p>
+            <div className="text-right tabular-nums whitespace-nowrap border-l border-slate-200 pl-5">
+              <p className="font-semibold text-slate-900">{clockText}</p>
+              <p className="text-xs text-slate-500">{dateText}</p>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto p-3.5 sm:p-5 md:p-6 space-y-5">
+        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 md:p-7 space-y-6">
           {readOnly && (
             <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-800">
               Mode Pengawas (Read-Only) aktif — seluruh aksi simpan, edit, dan hapus dinonaktifkan.
@@ -4168,7 +5829,11 @@ export default function App() {
               subsidyRecords={state.subsidyRecords}
               role={role}
               readOnly={readOnly}
+              isAdmin={isAdminAuthenticated}
               defaultCashier={state.activeLogin.name}
+              onOpenPriceEditor={
+                isAdminAuthenticated ? () => setActiveTab('gudang') : undefined
+              }
               onCheckout={handleCheckout}
               onNotify={notify}
             />
@@ -4187,6 +5852,7 @@ export default function App() {
             <SubsidiView
               products={state.products}
               records={state.subsidyRecords}
+              members={state.members}
               readOnly={readOnly}
               isAdmin={isAdminAuthenticated}
               onSubmit={handleSubsidiSubmit}
@@ -4216,6 +5882,14 @@ export default function App() {
               onDeleteEmployee={handleDeleteEmployee}
               onSubmitRequest={handleSubmitAdminRequest}
               onReviewRequest={handleReviewAdminRequest}
+              onOpenWaAttendance={isAdminAuthenticated ? handleOpenWaAttendance : undefined}
+              onShareWaAttendance={
+                isAdminAuthenticated ? (rec) => void handleShareWaAttendance(rec) : undefined
+              }
+              waCcTags={resolveWaCcTags(state.shiftSettings, telegramDefaultCc)}
+              onSaveWaCcTags={(ccTags) =>
+                handleSaveShiftSettings({ waCcTags: ccTags }, 'Teks CC Laporan Telegram')
+              }
               onOpenPhoto={(src, title) => setPhotoPreview({ src, title })}
               onNotify={notify}
             />
@@ -4235,7 +5909,11 @@ export default function App() {
                 handleSaveShiftSettings(urls, 'Link G-Form Gudang (SO & PO)')
               }
               onMutateStock={handleStockMutasi}
+              onUpdateProductPrice={handleUpdateProductPrice}
               onSaveGoodsReceipt={handleSaveGoodsReceipt}
+              onOpenTelegramReceipt={(rcp) =>
+                setWaReportTarget({ kind: 'goods-receipt', receipt: rcp })
+              }
               onOpenPhoto={(src, title) => setPhotoPreview({ src, title })}
               onPrintBA={handlePrintStockOpnameBA}
               onNotify={notify}
@@ -4328,6 +6006,28 @@ export default function App() {
                   }
                 }}
                 onNavigate={setActiveTab}
+                onOpenWaShiftReport={(sh) => setWaReportTarget({ kind: 'close-shift', shift: sh })}
+                onShareWaShiftReport={handleShareWaShiftReport}
+                onOpenWaOpenShift={
+                  isAdminAuthenticated
+                    ? (shift) => handleOpenWaAttendance(resolveOpenShiftAttendanceRecord(shift))
+                    : undefined
+                }
+                onShareWaOpenShift={
+                  isAdminAuthenticated
+                    ? (shift) => handleShareWaAttendance(resolveOpenShiftAttendanceRecord(shift))
+                    : undefined
+                }
+                onOpenWaCloseShiftAttendance={
+                  isAdminAuthenticated
+                    ? (shift) => handleOpenWaAttendance(resolveCloseShiftAttendanceRecord(shift))
+                    : undefined
+                }
+                onShareWaCloseShiftAttendance={
+                  isAdminAuthenticated
+                    ? (shift) => handleShareWaAttendance(resolveCloseShiftAttendanceRecord(shift))
+                    : undefined
+                }
                 onOpenPhoto={(src, title) => setPhotoPreview({ src, title })}
                 onNotify={notify}
               />
@@ -4337,6 +6037,12 @@ export default function App() {
               state={state}
               readOnly={readOnly}
               isAdminAuthenticated={isAdminAuthenticated}
+              exportStatus={reportExportStatus}
+              exportStatusLoaded={reportExportStatusLoaded}
+              autoExportRunning={autoExportRunning}
+              onGenerateAiAnalysis={handleGenerateReportAiAnalysis}
+              onToggleAutoExport={handleToggleAutoExport}
+              onMarkExported={handleMarkReportExported}
               onSaveArchive={handleSaveArchive}
               onDeleteArchive={handleDeleteArchive}
               onViewReceipt={(title, content) => setReceipt({ title, content })}
@@ -4372,7 +6078,7 @@ export default function App() {
         return (
           <nav
             aria-label="Navigasi Mobile"
-            className={`md:hidden fixed bottom-0 inset-x-0 z-30 grid ${gridClass} border-t border-slate-200 bg-white/95 backdrop-blur-md px-1 pt-1 pb-safe`}
+            className={`md:hidden fixed bottom-0 inset-x-0 z-30 grid ${gridClass} border-t border-slate-200 bg-white/95 backdrop-blur-md px-1.5 pt-1 pb-safe`}
           >
             {quickMobileItems.map((item) => {
               const Icon = item.icon;
@@ -4386,8 +6092,8 @@ export default function App() {
                     setMobileMenuOpen(false);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
-                    active ? 'bg-red-50 text-red-700' : 'text-slate-500'
+                  className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    active ? 'bg-red-50/90 text-red-900 font-semibold' : 'text-slate-500'
                   }`}
                 >
                   <Icon className="w-[18px] h-[18px]" />
@@ -4398,9 +6104,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 mobileMenuOpen || !quickIds.has(activeTab)
-                  ? 'bg-red-50 text-red-700'
+                  ? 'bg-red-50/90 text-red-900 font-semibold'
                   : 'text-slate-500'
               }`}
             >
@@ -4418,16 +6124,16 @@ export default function App() {
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="w-full max-h-[82dvh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white p-4 pb-safe space-y-4 shadow-xl"
+            className="w-full max-h-[82dvh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white p-5 pb-safe space-y-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto" />
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
                   {isAdminAuthenticated ? 'Semua Menu Aplikasi' : `Menu ${permissions.positionLabel}`}
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   {isAdminAuthenticated
                     ? 'Akses penuh Admin & pengaturan sistem'
                     : 'Menu disesuaikan otomatis dengan posisi Anda'}
@@ -4443,7 +6149,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2.5">
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
@@ -4456,21 +6162,21 @@ export default function App() {
                       setMobileMenuOpen(false);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className={`min-h-[68px] flex flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[68px] flex flex-col items-center justify-center gap-1.5 rounded-xl border p-2.5 text-center text-xs font-medium transition-colors ${
                       active
-                        ? 'border-red-200 bg-red-50 text-red-800'
-                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                        ? 'border-red-200 bg-red-50/90 text-red-900 font-semibold'
+                        : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 ${active ? 'text-red-700' : 'text-slate-600'}`} />
+                    <Icon className={`w-4 h-4 ${active ? 'text-red-800' : 'text-slate-500'}`} />
                     <span className="leading-tight">{item.short}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <p className="text-xs font-semibold text-slate-500">
                 {isAdminAuthenticated ? 'Ekspor, Backup & Pengaturan Admin' : 'Aplikasi & Akses Admin'}
               </p>
               <PWAInstallButton />
@@ -4605,27 +6311,60 @@ export default function App() {
           liveStatus={liveStatus}
           liveTimeLabel={liveTimeLabel}
           onlineUsers={onlineUsers}
+          activeShift={state.activeShift}
+          activeSessions={activeSessions}
           auditLogs={state.auditLogs}
           attendance={state.attendance}
           loginLogs={state.loginLogs}
+          onForceLogoutAccount={async (accountKey, reason) => {
+            const token = adminTokenRef.current;
+            if (!token) return { ok: false, error: 'Sesi Admin tidak aktif.' };
+            const res = await adminForceLogoutAccount({
+              accountKey,
+              reason,
+              adminToken: token,
+            });
+            if (res.ok) {
+              if (Array.isArray(res.activeSessions)) {
+                setActiveSessions(res.activeSessions);
+              }
+              notify(`Akun ${res.released || accountKey} berhasil dikeluarkan oleh Admin.`, 'success');
+            }
+            return { ok: res.ok, error: res.error };
+          }}
+          onForceCloseShift={async ({ reason, fisik }) => {
+            const token = adminTokenRef.current;
+            if (!token) return { ok: false, error: 'Sesi Admin tidak aktif.' };
+            const res = await adminForceCloseShift({
+              shiftId: stateRef.current.activeShift?.id,
+              reason,
+              fisik,
+              adminToken: token,
+            });
+            if (res.ok) {
+              if (Array.isArray(res.activeSessions)) {
+                setActiveSessions(res.activeSessions);
+              }
+              setState((prev) => {
+                const nextShifts = res.shiftRecord
+                  ? [
+                      res.shiftRecord,
+                      ...prev.shifts.filter((s) => s.id !== res.shiftRecord?.id),
+                    ]
+                  : prev.shifts;
+                const next = { ...prev, activeShift: null, shifts: nextShifts };
+                stateRef.current = next;
+                void saveStoredState(next);
+                return next;
+              });
+              notify('Shift aktif berhasil ditutup paksa oleh Admin.', 'success');
+            }
+            return { ok: res.ok, error: res.error };
+          }}
         />
       )}
 
-      <ReceiptModal
-        open={Boolean(receipt)}
-        title={receipt?.title || 'Dokumen'}
-        content={receipt?.content || ''}
-        onClose={() => setReceipt(null)}
-        onPrint={triggerPrint}
-        onNotify={notify}
-      />
-
-      <PhotoModal
-        src={photoPreview?.src || ''}
-        title={photoPreview?.title || ''}
-        onClose={() => setPhotoPreview(null)}
-        onNotify={notify}
-      />
+      {sharedPostActionModals}
 
       <Modal
         open={confirmResetOpen}
@@ -4656,11 +6395,6 @@ export default function App() {
           </div>
         </div>
       </Modal>
-
-      {/* Thermal print container (React rendered — zero innerHTML) */}
-      <div id="print-root" className="hidden">
-        <pre className="whitespace-pre-wrap m-0">{printContent}</pre>
-      </div>
     </div>
   );
 }

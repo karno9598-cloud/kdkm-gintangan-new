@@ -257,7 +257,7 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Live KPI & Clock Strip */}
-      <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
         <div className="px-4 py-3.5 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-slate-900">Sarana &amp; Prasarana (Sarpras) Live</h3>
@@ -267,8 +267,8 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
           </div>
           <div className="flex items-center gap-3 text-xs font-semibold text-slate-700">
             <span className="inline-flex items-center gap-1.5 text-emerald-700">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Live
+              <span className="w-2 h-2 rounded-full bg-emerald-600" />
+              Aktif
             </span>
             <span className="inline-flex items-center gap-1 text-slate-500 tabular-nums">
               <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -278,27 +278,27 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-          <div className="px-4 py-3 sm:px-5">
+          <div className="px-4 py-3.5 sm:px-5">
             <p className="text-xs font-medium text-slate-500">Total Aset</p>
             <p className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums">{stats.totalAset}</p>
           </div>
-          <div className="px-4 py-3 sm:px-5">
+          <div className="px-4 py-3.5 sm:px-5">
             <p className="text-xs font-medium text-slate-500">Total Unit</p>
             <p className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums">{stats.totalUnit}</p>
           </div>
-          <div className="px-4 py-3 sm:px-5">
+          <div className="px-4 py-3.5 sm:px-5">
             <p className="text-xs font-medium text-emerald-700 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" /> Baik
             </p>
             <p className="mt-1 text-lg font-extrabold text-emerald-800 tabular-nums">{stats.baik}</p>
           </div>
-          <div className="px-4 py-3 sm:px-5">
+          <div className="px-4 py-3.5 sm:px-5">
             <p className="text-xs font-medium text-amber-700 flex items-center gap-1">
               <Wrench className="w-3.5 h-3.5" /> Perlu Perbaikan
             </p>
             <p className="mt-1 text-lg font-extrabold text-amber-800 tabular-nums">{stats.perbaikan}</p>
           </div>
-          <div className="px-4 py-3 sm:px-5 col-span-2 sm:col-span-1">
+          <div className="px-4 py-3.5 sm:px-5 col-span-2 sm:col-span-1">
             <p className="text-xs font-medium text-red-700 flex items-center gap-1">
               <AlertTriangle className="w-3.5 h-3.5" /> Rusak ({stats.berfoto} foto)
             </p>
@@ -308,7 +308,7 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
       </section>
 
       {/* Inline Search, Filter & Action Bar */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input

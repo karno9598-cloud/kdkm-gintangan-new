@@ -8,11 +8,17 @@
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #f6f6f7;
+    color: #111827;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: #f6f6f7;
+    color: #111827;
+    line-height: 1.5;
   }
 
   button:not(:disabled),
@@ -26,7 +32,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid rgba(185, 28, 28, 0.55);
+    outline: 2px solid rgba(153, 27, 27, 0.45);
     outline-offset: 2px;
   }
 
@@ -35,8 +41,30 @@
   }
 }
 
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 1024px) {
+    input[type="text"],
+    input[type="number"],
+    input[type="email"],
+    input[type="tel"],
+    input[type="password"],
+    input[type="search"],
+    input[type="date"],
+    input[type="month"],
+    input[type="time"],
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
 }
 
 .clean-scroll::-webkit-scrollbar {
@@ -49,12 +77,12 @@
 }
 
 .clean-scroll::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #d1d5db;
   border-radius: 9999px;
 }
 
 .clean-scroll::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #9ca3af;
 }
 
 @media (prefers-reduced-motion: reduce) {

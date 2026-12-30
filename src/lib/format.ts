@@ -131,16 +131,23 @@ export function triggerDownloadBlob(blob: Blob, filename: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
-  a.remove();
+  setTimeout(() => {
+    try {
+      a.remove();
+    } catch {
+      // ignore
+    }
+  }, 500);
   setTimeout(() => {
     try {
       URL.revokeObjectURL(url);
     } catch {
       // ignore
     }
-  }, 1500);
+  }, 30000);
 }
 
 export function downloadDataUrl(dataUrl: string, filename: string): boolean {

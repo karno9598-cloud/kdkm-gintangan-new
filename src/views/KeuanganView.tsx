@@ -12,9 +12,11 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MessageCircle,
   PlayCircle,
   Receipt,
   ScanText,
+  Share2,
   ShieldCheck,
   StopCircle,
   AlertTriangle,
@@ -111,6 +113,12 @@ interface KeuanganViewProps {
   onOpenCloudSync: () => void;
   onQuickSync: () => void;
   onNavigate?: (tab: TabId) => void;
+  onOpenWaShiftReport?: (shift: ShiftRecord) => void;
+  onShareWaShiftReport?: (shift: ShiftRecord) => void | Promise<void>;
+  onOpenWaOpenShift?: (shift: ActiveShift) => void;
+  onShareWaOpenShift?: (shift: ActiveShift) => void | Promise<void>;
+  onOpenWaCloseShiftAttendance?: (shift: ShiftRecord) => void;
+  onShareWaCloseShiftAttendance?: (shift: ShiftRecord) => void | Promise<void>;
   onOpenPhoto: (src: string, title: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
@@ -170,9 +178,18 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   onOpenCloudSync,
   onQuickSync,
   onNavigate,
+  onOpenWaShiftReport,
+  onShareWaShiftReport,
+  onOpenWaOpenShift,
+  onShareWaOpenShift,
+  onOpenWaCloseShiftAttendance,
+  onShareWaCloseShiftAttendance,
   onOpenPhoto,
   onNotify,
 }) => {
+  const [sharingWaShiftId, setSharingWaShiftId] = useState<string | null>(null);
+  const [sharingWaShiftAttId, setSharingWaShiftAttId] = useState<string | null>(null);
+  const [sharingWaOpenShift, setSharingWaOpenShift] = useState(false);
   const [subTab, setSubTab] = useState<'shift' | 'kas' | 'audit'>(
     mode === 'full' ? 'kas' : 'shift'
   );
@@ -1005,28 +1022,66 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 </div>
               </div>
 
-              {mode === 'full' && (
-                <div className="inline-flex rounded-xl bg-white/90 border border-slate-200 p-1 shrink-0 self-start">
-                  <button
-                    type="button"
-                    onClick={() => setShiftMode('open')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                      effectiveShiftMode === 'open' ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Open Shift
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShiftMode('close')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                      effectiveShiftMode === 'close' ? 'bg-red-700 text-white' : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Close Shift
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
+                {isAdmin && activeShift && (onShareWaOpenShift || onOpenWaOpenShift) && (
+                  <>
+                    {onShareWaOpenShift && (
+                      <button
+                        type="button"
+                        disabled={sharingWaOpenShift}
+                        onClick={() => {
+                          setSharingWaOpenShift(true);
+                          void Promise.resolve(onShareWaOpenShift(activeShift)).finally(() => {
+                            setSharingWaOpenShift(false);
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 whitespace-nowrap"
+                        title={`Bagikan absensi open shift ${activeShift.openedBy} ke WhatsApp`}
+                      >
+                        {sharingWaOpenShift ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Share2 className="w-3.5 h-3.5" />
+                        )}
+                        Bagikan WA
+                      </button>
+                    )}
+                    {onOpenWaOpenShift && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenWaOpenShift(activeShift)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-sky-800 hover:bg-sky-50 whitespace-nowrap"
+                        title={`Kirim laporan Telegram absensi open shift ${activeShift.openedBy}`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Telegram
+                      </button>
+                    )}
+                  </>
+                )}
+                {mode === 'full' && (
+                  <div className="inline-flex rounded-xl bg-white/90 border border-slate-200 p-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShiftMode('open')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        effectiveShiftMode === 'open' ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Open Shift
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShiftMode('close')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        effectiveShiftMode === 'close' ? 'bg-red-700 text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Close Shift
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1358,7 +1413,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                           disabled={readOnly}
                           value={openBy}
                           onChange={(e) => setOpenBy(e.target.value)}
-                          placeholder="Contoh: Rina Wulandari"
+                          placeholder="Contoh: Moh. Ghozainul Ilmi"
                           className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:bg-white"
                         />
                       </div>
@@ -1496,7 +1551,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
 
                     {/* 1. Data Diri Petugas Close Shift */}
                     <div className="space-y-3 pt-3 border-t border-slate-100">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      <h4 className="text-xs font-bold text-slate-800">
                         1. Data Diri Petugas Close Shift
                       </h4>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1564,10 +1619,10 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
 
                     {/* 2. Foto Struk Close Shift & Nilai Close Shift */}
                     <div className="space-y-3 pt-3 border-t border-slate-100">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                         <Receipt className="w-3.5 h-3.5 text-red-700" />
                         <span>2. Struk Close Shift & Nilainya *</span>
-                        <span className="text-[11px] font-semibold normal-case tracking-normal text-blue-700">
+                        <span className="text-xs font-semibold text-blue-700">
                           · OCR Aktif
                         </span>
                       </h4>
@@ -1737,10 +1792,10 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                   {/* 3. Foto Token Listrik (Kamera Live Watermark GPS) + Sisa Token */}
                   <div className="space-y-3 pt-3 border-t border-slate-100">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                         <Zap className="w-3.5 h-3.5 text-amber-600" />
                         <span>3. Token Listrik (Kamera GPS) & Sisa Token *</span>
-                        <span className="text-[11px] font-semibold normal-case tracking-normal text-blue-700">
+                        <span className="text-xs font-semibold text-blue-700">
                           · OCR Aktif
                         </span>
                       </h4>
@@ -1873,7 +1928,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
 
                   {/* 4. Foto CCTV Terakhir (Kamera Live Watermark GPS) */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-100">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                       <Video className="w-3.5 h-3.5 text-slate-700" />
                       4. Foto CCTV Terakhir (Kamera Watermark GPS) *
                     </h4>
@@ -1892,10 +1947,10 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                   {/* 5. Bukti Transfer (Kamera OCR & Pencocokan Transaksi Hari Ini) */}
                   <div className="space-y-3 pt-3 border-t border-slate-100">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                         <KeyRound className="w-3.5 h-3.5 text-blue-700" />
                         <span>5. Bukti Transfer &amp; Pencocokan Hari Ini *</span>
-                        <span className="text-[11px] font-semibold normal-case tracking-normal text-blue-700">
+                        <span className="text-xs font-semibold text-blue-700">
                           · OCR Aktif
                         </span>
                       </h4>
@@ -2149,7 +2204,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
 
                   {/* 6. Catatan Penting + Alasan / Selisih + Google Form reminder */}
                   <div className="space-y-3 pt-3 border-t border-slate-100">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    <h4 className="text-xs font-bold text-slate-800">
                       6. Catatan Shift & Verifikasi Akhir
                     </h4>
                     <div>
@@ -2224,13 +2279,18 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={readOnly}
-                    className="w-full min-h-[46px] rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-800 disabled:opacity-45 transition-colors"
-                  >
-                    Simpan, Tutup Shift & Cetak Berita Acara
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="submit"
+                      disabled={readOnly}
+                      className="w-full min-h-[46px] rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-800 disabled:opacity-45 transition-colors"
+                    >
+                      Simpan, Tutup Shift & Keluar Akun
+                    </button>
+                    <p className="text-[11px] text-slate-500 text-center">
+                      Setelah Close Shift disimpan, laporan ditampilkan terlebih dahulu lalu akun perangkat ini otomatis keluar.
+                    </p>
+                  </div>
                   </div>
                 </form>
               )}
@@ -2259,15 +2319,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                             {typeof sh.activityCount === 'number' ? ` · ${sh.activityCount} aktivitas` : ''}
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0">
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              sh.syncStatus === 'synced' ? 'bg-emerald-600' : 'bg-amber-500'
-                            }`}
-                          />
-                          <span className={sh.syncStatus === 'synced' ? 'text-emerald-700' : 'text-amber-700'}>
-                            {sh.syncStatus}
-                          </span>
+                        <span className={`text-xs font-semibold shrink-0 ${sh.syncStatus === 'synced' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                          {sh.syncStatus === 'synced' ? 'Tersinkron' : 'Pending'}
                         </span>
                       </div>
 
@@ -2335,19 +2388,84 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                        <span className="truncate">Catatan: {sh.alasan}</span>
-                        {sh.googleFormUrl && isSafeHttpUrl(sh.googleFormUrl) && (
-                          <a
-                            href={sh.googleFormUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline shrink-0"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            GForm
-                          </a>
-                        )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="truncate flex-1 min-w-0">Catatan: {sh.alasan}</span>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {isAdmin && onShareWaCloseShiftAttendance && (
+                            <button
+                              type="button"
+                              disabled={sharingWaShiftAttId === sh.id}
+                              onClick={() => {
+                                setSharingWaShiftAttId(sh.id);
+                                void Promise.resolve(onShareWaCloseShiftAttendance(sh)).finally(() => {
+                                  setSharingWaShiftAttId((prev) => (prev === sh.id ? null : prev));
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 whitespace-nowrap"
+                              title={`Bagikan absensi foto close shift ${sh.cashier} ke WhatsApp`}
+                            >
+                              {sharingWaShiftAttId === sh.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Share2 className="w-3 h-3" />
+                              )}
+                              WA Absensi
+                            </button>
+                          )}
+                          {isAdmin && onOpenWaCloseShiftAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenWaCloseShiftAttendance(sh)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-50 whitespace-nowrap"
+                              title={`Lihat/kirim laporan Telegram absensi close shift ${sh.cashier}`}
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              TG Absensi
+                            </button>
+                          )}
+                          {onShareWaShiftReport && (
+                            <button
+                              type="button"
+                              disabled={sharingWaShiftId === sh.id}
+                              onClick={() => {
+                                setSharingWaShiftId(sh.id);
+                                void Promise.resolve(onShareWaShiftReport(sh)).finally(() => {
+                                  setSharingWaShiftId((prev) => (prev === sh.id ? null : prev));
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+                              title={`Bagikan laporan Close Shift ${sh.id} ke WhatsApp`}
+                            >
+                              {sharingWaShiftId === sh.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Share2 className="w-3 h-3" />
+                              )}
+                              Bagikan WA
+                            </button>
+                          )}
+                          {onOpenWaShiftReport && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenWaShiftReport(sh)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              Laporan Telegram
+                            </button>
+                          )}
+                          {sh.googleFormUrl && isSafeHttpUrl(sh.googleFormUrl) && (
+                            <a
+                              href={sh.googleFormUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline shrink-0"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              GForm
+                            </a>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))
@@ -2475,15 +2593,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                         {a.loginId ? ` · Login ${a.loginId}` : ''}
                       </p>
                     </div>
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          a.syncStatus === 'synced' ? 'bg-emerald-600' : 'bg-amber-500'
-                        }`}
-                      />
-                      <span className={a.syncStatus === 'synced' ? 'text-emerald-700' : 'text-amber-700'}>
-                        {a.syncStatus}
-                      </span>
+                    <span className={`text-xs font-semibold shrink-0 ${a.syncStatus === 'synced' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {a.syncStatus === 'synced' ? 'Tersinkron' : 'Pending'}
                     </span>
                   </div>
                 ))
@@ -2522,7 +2633,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                   <div key={c.id} className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-900 truncate">
-                        <span className="uppercase text-[10px] font-bold text-slate-500 mr-1.5">{c.book}</span>
+                        <span className="capitalize text-xs font-semibold text-slate-500 mr-1.5">{c.book} ·</span>
                         {c.note}
                       </p>
                       <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">

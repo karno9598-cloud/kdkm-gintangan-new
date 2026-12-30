@@ -1,29 +1,51 @@
 import type {
   AdminRequest,
   AppState,
+  AttendanceRecord,
   AuditLog,
+  CashLog,
   Employee,
+  Loan,
   LoginLog,
+  Member,
+  Product,
+  ReportArchive,
   SarprasItem,
   ShiftRecord,
   SubsidyRecord,
-  AttendanceRecord,
   Transaction,
-  ReportArchive,
   VehicleItem,
   VehicleLog,
 } from '../types';
-import { cleanFileName, formatDateTimeID, formatRp, maskId, safeNum } from './format';
+import { cleanFileName, formatDateTimeID, formatRp, safeNum } from './format';
 import { computeEmployeeDailySyncStatus, formatWorkDaysSummary, getWibDateKey } from './schedule';
+
+function getWibParts(isoOrDate?: string | null): { date: string; month: string; time: string } {
+  const raw = (isoOrDate || '').trim();
+  const parsed = raw ? new Date(raw) : new Date();
+  if (!Number.isNaN(parsed.getTime())) {
+    const dKey = getWibDateKey(parsed);
+    const tStr = parsed
+      .toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Jakarta',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+      .replace(':', '-');
+    return { date: dKey, month: dKey.slice(0, 7), time: tStr };
+  }
+  const today = getWibDateKey();
+  return { date: today, month: today.slice(0, 7), time: '00-00' };
+}
 
 export function getGasCodeV7(): string {
   return [
-    '// KDKMP Gintangan Blimbingsari — Google Apps Script Backend v7.4 (Rapi & Terstruktur: Sheets + Drive)',
+    '// KDKMP Gintangan Blimbingsari — Google Apps Script Backend v8.0 (Professional Executive Sheets + Structured Drive)',
     '// Pasang Script Property: SYNC_TOKEN (string rahasia panjang acak)',
     'const ROOT_FOLDER_NAME = "KDKMP_Gintangan_Data";',
     'const ALLOWED_FOLDERS = ["login", "absensi", "jadwal", "karyawan", "subsidi", "sarpras", "kendaraan", "pos", "shift", "arsip"];',
-    'const SENSITIVE_FOLDERS = ["login", "subsidi", "shift", "karyawan"]; // Dokumen pribadi & kepegawaian wajib PRIVATE',
-    'const ALL_SHEETS = ["Login_Log", "Log_Aktivitas_Shift", "Daftar_Karyawan", "Jadwal_Karyawan", "Absensi", "Request_Admin", "POS", "Simpan_Pinjam", "Subsidi", "Gudang", "Sarpras", "Kendaraan", "Open_Shift", "Tutup_Shift", "Arsip_Laporan", "Audit_Logs", "Log_Terpadu"];',
+    'const ALL_SHEETS = ["Ringkasan_Eksekutif", "POS", "Subsidi", "Master_Penerima_Subsidi", "Simpan_Pinjam", "Pinjaman_Anggota", "Stok_Barang_Gudang", "Gudang", "Armada_Kendaraan", "Kendaraan", "Sarpras", "Buku_Kas", "Daftar_Karyawan", "Jadwal_Karyawan", "Absensi", "Request_Admin", "Open_Shift", "Tutup_Shift", "Login_Log", "Arsip_Laporan", "Log_Aktivitas_Shift", "Audit_Logs", "Log_Terpadu"];',
     '',
     'function jsonOut_(obj) {',
     '  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);',
@@ -43,7 +65,7 @@ export function getGasCodeV7(): string {
     '    }',
     '    var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : "status";',
     '    if (action !== "pull") {',
-    '      return jsonOut_({ ok: true, service: "KDKMP_Gintangan_v7.4", time: new Date().toISOString() });',
+    '      return jsonOut_({ ok: true, service: "KDKMP_Gintangan_v8.0", time: new Date().toISOString() });',
     '    }',
     '    var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.create("DB_KDKMP_Gintangan");',
     '    var data = {};',
@@ -85,30 +107,36 @@ export function getGasCodeV7(): string {
     '}',
     '',
     'function sanitizeFolderSeg_(name) {',
-    '  return String(name || "").replace(/[\\\\/:*?"<>|]/g, "_").replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 64);',
+    '  return String(name || "").replace(/[\\\\:*?"<>|]/g, "_").replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 120);',
     '}',
     '',
-    'function getSubfolder_(subName, childName) {',
+    'function getSubfolder_(subName, childPath) {',
     '  var clean = String(subName || "arsip").replace(/\\/+$/, "").trim().toLowerCase();',
     '  var safe = ALLOWED_FOLDERS.indexOf(clean) !== -1 ? clean : "arsip";',
     '  var root = getFolderCached_("KDKMP_ROOT_ID", function () {',
     '    var it = DriveApp.getFoldersByName(ROOT_FOLDER_NAME);',
     '    return it.hasNext() ? it.next() : DriveApp.createFolder(ROOT_FOLDER_NAME);',
     '  });',
-    '  var parent = getFolderCached_("KDKMP_SUB_" + safe, function () {',
+    '  var current = getFolderCached_("KDKMP_SUB_" + safe, function () {',
     '    var it = root.getFoldersByName(safe);',
     '    return it.hasNext() ? it.next() : root.createFolder(safe);',
     '  });',
-    '  var safeChild = sanitizeFolderSeg_(childName);',
-    '  if (!safeChild) return parent;',
-    '  return getFolderCached_("KDKMP_SUB_" + safe + "_" + safeChild, function () {',
-    '    var it = parent.getFoldersByName(safeChild);',
-    '    return it.hasNext() ? it.next() : parent.createFolder(safeChild);',
+    '  if (!childPath) return current;',
+    '  var parts = String(childPath).split("/").map(sanitizeFolderSeg_).filter(function (s) { return s.length > 0; });',
+    '  var accKey = "KDKMP_SUB_" + safe;',
+    '  parts.forEach(function (seg) {',
+    '    accKey += "_" + seg;',
+    '    var parentRef = current;',
+    '    current = getFolderCached_(accKey.slice(0, 180), function () {',
+    '      var it = parentRef.getFoldersByName(seg);',
+    '      return it.hasNext() ? it.next() : parentRef.createFolder(seg);',
+    '    });',
     '  });',
+    '  return current;',
     '}',
     '',
     'function savePhotoPrivate_(media) {',
-    '  if (!media || (!media.base64 && !media.textContent)) return { url: "", name: "" };',
+    '  if (!media || (!media.base64 && !media.textContent)) return { url: "", name: "", folderUrl: "" };',
     '  var folderName = String(media.folder || "arsip").toLowerCase();',
     '  var folder = getSubfolder_(folderName, media.subfolder || "");',
     '  var name = String(media.fileName || ("file_" + Date.now() + ".dat")).replace(/[\\\\/:*?"<>|]/g, "_");',
@@ -141,31 +169,116 @@ export function getGasCodeV7(): string {
     '    }',
     '  }',
     '  try { file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (_) {}',
-    '  return { url: file.getUrl(), name: file.getName() };',
+    '  return { url: file.getUrl(), name: file.getName(), folderUrl: folder.getUrl() };',
     '}',
     '',
     'function styleSheetNeat_(sh, headers) {',
     '  try {',
     '    sh.setFrozenRows(1);',
     '    var lastCol = headers.length;',
+    '    var lastRow = sh.getLastRow();',
     '    var hdrRange = sh.getRange(1, 1, 1, lastCol);',
     '    hdrRange.setBackground("#991B1B").setFontColor("#FFFFFF").setFontWeight("bold").setFontSize(10).setVerticalAlignment("middle").setHorizontalAlignment("left");',
-    '    sh.setRowHeight(1, 28);',
-    '    var maxRows = sh.getMaxRows();',
-    '    if (sh.getLastRow() >= 1) {',
-    '      sh.getRange(1, 1, Math.min(sh.getLastRow(), maxRows), lastCol).setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP).setVerticalAlignment("middle");',
+    '    sh.setRowHeight(1, 30);',
+    '    if (lastRow >= 2) {',
+    '      var dataRange = sh.getRange(2, 1, lastRow - 1, lastCol);',
+    '      dataRange.setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP).setVerticalAlignment("middle").setFontSize(9.5);',
+    '      var bgs = [];',
+    '      for (var r = 0; r < lastRow - 1; r++) {',
+    '        var rowBg = r % 2 === 1 ? "#F8FAFC" : "#FFFFFF";',
+    '        var rowArr = [];',
+    '        for (var c0 = 0; c0 < lastCol; c0++) rowArr.push(rowBg);',
+    '        bgs.push(rowArr);',
+    '      }',
+    '      dataRange.setBackgrounds(bgs);',
+    '      dataRange.setBorder(true, true, true, true, true, true, "#E2E8F0", SpreadsheetApp.BorderStyle.SOLID);',
+    '      try {',
+    '        var existingFilter = sh.getFilter();',
+    '        if (existingFilter) existingFilter.remove();',
+    '        sh.getRange(1, 1, lastRow, lastCol).createFilter();',
+    '      } catch (_) {}',
     '    }',
     '    for (var c = 1; c <= lastCol; c++) {',
     '      var hName = String(headers[c - 1] || "");',
+    '      if (lastRow >= 2) {',
+    '        if (/(_Rp|Modal_Awal|Tunai|NonTunai|Fisik|Selisih|Nominal|Pokok|Wajib|Sukarela|Nilai_Stok|Biaya|Odometer_KM|Jarak_Tempuh_KM|Jumlah_Transaksi|Jumlah_Item|Qty|Jumlah|Stok_Tersedia|In_Transit|Min_Stok|Durasi_Uji_Mesin_Detik)$/i.test(hName)) {',
+    '          sh.getRange(2, c, lastRow - 1, 1).setNumberFormat("#,##0").setHorizontalAlignment("right");',
+    '        } else if (/(Efisiensi_Km_L|Liter_BBM)/i.test(hName)) {',
+    '          sh.getRange(2, c, lastRow - 1, 1).setNumberFormat("#,##0.00").setHorizontalAlignment("right");',
+    '        }',
+    '      }',
     '      if (hName === "Detail_JSON" || hName === "KPI_JSON") {',
-    '        sh.setColumnWidth(c, 160);',
+    '        sh.setColumnWidth(c, 140);',
     '      } else {',
     '        sh.autoResizeColumn(c);',
     '        var w = sh.getColumnWidth(c);',
-    '        if (w < 110) sh.setColumnWidth(c, 110);',
-    '        if (w > 280) sh.setColumnWidth(c, 280);',
+    '        if (w < 105) sh.setColumnWidth(c, 105);',
+    '        if (w > 290) sh.setColumnWidth(c, 290);',
     '      }',
     '    }',
+    '  } catch (_) {}',
+    '}',
+    '',
+    'function refreshExecutiveSummary_(ss) {',
+    '  try {',
+    '    var sh = ss.getSheetByName("Ringkasan_Eksekutif");',
+    '    var isNew = false;',
+    '    if (!sh) {',
+    '      sh = ss.insertSheet("Ringkasan_Eksekutif", 0);',
+    '      isNew = true;',
+    '    }',
+    '    sh.clearContents();',
+    '    var hasSheet = function (n) { return Boolean(ss.getSheetByName(n)); };',
+    '    var fSum = function (sheetName, colLetter) {',
+    '      return hasSheet(sheetName) ? "=IFERROR(SUM(" + sheetName + "!" + colLetter + "2:" + colLetter + "), 0)" : 0;',
+    '    };',
+    '    var fCount = function (sheetName) {',
+    '      return hasSheet(sheetName) ? "=IFERROR(COUNTA(" + sheetName + "!A2:A), 0)" : 0;',
+    '    };',
+    '    var fSumIf = function (sheetName, critCol, critVal, sumCol) {',
+    '      return hasSheet(sheetName) ? "=IFERROR(SUMIF(" + sheetName + "!" + critCol + "2:" + critCol + ", \\"" + critVal + "\\", " + sheetName + "!" + sumCol + "2:" + sumCol + "), 0)" : 0;',
+    '    };',
+    '    var fCountIf = function (sheetName, critCol, critVal) {',
+    '      return hasSheet(sheetName) ? "=IFERROR(COUNTIF(" + sheetName + "!" + critCol + "2:" + critCol + ", \\"" + critVal + "\\"), 0)" : 0;',
+    '    };',
+    '    var rows = [',
+    '      ["KATEGORI MODUL", "INDIKATOR KINERJA PUSAT (KPI)", "NILAI TERHITUNG", "SATUAN", "SUMBER SHEET / KETERANGAN"],',
+    '      ["IDENTITAS CABANG", "KDKMP Gintangan Blimbingsari — Sinkronisasi Terakhir", new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }), "WIB", "Terhubung Otomatis dengan Google Drive & Spreadsheet Pusat"],',
+    '      ["PENJUALAN POS", "Jumlah Transaksi POS Tercatat", fCount("POS"), "Transaksi", "Sheet POS (Kolom ID)"],',
+    '      ["PENJUALAN POS", "Total Omzet Penjualan POS", fSum("POS", "I"), "Rp", "Sheet POS (Total_Belanja_Rp)"],',
+    '      ["PENJUALAN POS", "Omzet POS Tunai", fSumIf("POS", "F", "Tunai", "I"), "Rp", "Sheet POS (Metode_Bayar = Tunai)"],',
+    '      ["PENJUALAN POS", "Omzet POS Non-Tunai (QRIS & Transfer)", "=IFERROR(C4-C5, 0)", "Rp", "Selisih Total Omzet - Tunai"],',
+    '      ["PROGRAM SUBSIDI", "Jumlah Penyaluran Subsidi", fCount("Subsidi"), "Transaksi", "Sheet Subsidi (LPG / Beras SPHP)"],',
+    '      ["PROGRAM SUBSIDI", "Total Unit Barang Subsidi Disalurkan", fSum("Subsidi", "J"), "Unit", "Sheet Subsidi (Qty)"],',
+    '      ["PROGRAM SUBSIDI", "Total Nilai Penyaluran Subsidi", fSum("Subsidi", "K"), "Rp", "Sheet Subsidi (Total_Rp)"],',
+    '      ["PROGRAM SUBSIDI", "Jumlah Penerima Manfaat Subsidi Unik (KK/NIK)", fCount("Master_Penerima_Subsidi"), "KK/Orang", "Sheet Master_Penerima_Subsidi"],',
+    '      ["SIMPAN PINJAM", "Jumlah Anggota Koperasi Terdaftar", fCount("Simpan_Pinjam"), "Anggota", "Sheet Simpan_Pinjam"],',
+    '      ["SIMPAN PINJAM", "Total Saldo Simpanan Anggota (Pokok+Wajib+Sukarela)", fSum("Simpan_Pinjam", "K"), "Rp", "Sheet Simpan_Pinjam (Total_Simpanan_Rp)"],',
+    '      ["SIMPAN PINJAM", "Jumlah Rekening Pinjaman Aktif", fCountIf("Pinjaman_Anggota", "H", "Aktif"), "Rekening", "Sheet Pinjaman_Anggota (Status = Aktif)"],',
+    '      ["SIMPAN PINJAM", "Sisa Tagihan Pinjaman Berjalan", fSum("Pinjaman_Anggota", "F"), "Rp", "Sheet Pinjaman_Anggota (Sisa_Tagihan_Rp)"],',
+    '      ["GUDANG STOK", "Jumlah SKU Produk Gudang", fCount("Stok_Barang_Gudang"), "SKU", "Sheet Stok_Barang_Gudang"],',
+    '      ["GUDANG STOK", "Total Nilai Valuasi Stok Gudang (Harga Beli)", fSum("Stok_Barang_Gudang", "M"), "Rp", "Sheet Stok_Barang_Gudang (Nilai_Stok_Rp)"],',
+    '      ["ARMADA & BBM", "Jumlah Unit Kendaraan Operasional", fCount("Armada_Kendaraan"), "Unit", "Sheet Armada_Kendaraan"],',
+    '      ["ARMADA & BBM", "Total Konsumsi Bahan Bakar (BBM)", fSum("Kendaraan", "N"), "Liter", "Sheet Kendaraan (Liter_BBM)"],',
+    '      ["ARMADA & SERVIS", "Total Biaya BBM, Servis & Operasional Armada", fSum("Kendaraan", "Z"), "Rp", "Sheet Kendaraan (Biaya_Rp)"],',
+    '      ["ARMADA & SERVIS", "Jumlah Catatan Riwayat Servis Berkala", fCountIf("Kendaraan", "H", "Perawatan"), "Kali Servis", "Sheet Kendaraan (Jenis_Log = Perawatan)"],',
+    '      ["ARMADA & CEK", "Jumlah Inspeksi Cek Unit & Uji Mesin", fCountIf("Kendaraan", "H", "Cek Kendaraan"), "Inspeksi", "Sheet Kendaraan (Jenis_Log = Cek Kendaraan)"],',
+    '      ["TUTUP SHIFT", "Jumlah Laporan Tutup Shift Harian", fCount("Tutup_Shift"), "Shift", "Sheet Tutup_Shift"],',
+    '      ["TUTUP SHIFT", "Akumulasi Omset Kasir Versi Struk", fSum("Tutup_Shift", "R"), "Rp", "Sheet Tutup_Shift (Omset_Struk_Rp)"],',
+    '      ["SDM & ABSENSI", "Jumlah Karyawan Aktif", fCountIf("Daftar_Karyawan", "F", "Aktif"), "Karyawan", "Sheet Daftar_Karyawan (Status = Aktif)"],',
+    '      ["SDM & ABSENSI", "Total Catatan Absensi GPS", fCount("Absensi"), "Log", "Sheet Absensi"],',
+    '      ["SARPRAS", "Jumlah Aset Sarana & Prasarana", fCount("Sarpras"), "Aset", "Sheet Sarpras"]',
+    '    ];',
+    '    sh.getRange(1, 1, rows.length, 5).setValues(rows);',
+    '    styleSheetNeat_(sh, rows[0]);',
+    '    sh.getRange(2, 3, rows.length - 1, 1).setNumberFormat("#,##0").setFontWeight("bold").setHorizontalAlignment("right");',
+    '    sh.getRange(2, 3, 1, 1).setNumberFormat("@").setHorizontalAlignment("left");',
+    '    sh.setColumnWidth(1, 175);',
+    '    sh.setColumnWidth(2, 340);',
+    '    sh.setColumnWidth(3, 155);',
+    '    sh.setColumnWidth(4, 100);',
+    '    sh.setColumnWidth(5, 310);',
+    '    if (isNew) { ss.setActiveSheet(sh); ss.moveActiveSheet(1); }',
     '  } catch (_) {}',
     '}',
     '',
@@ -233,6 +346,28 @@ export function getGasCodeV7(): string {
     '  }',
     '}',
     '',
+    'function updateSheetCellByKey_(ss, sheetName, keyCol, keyVal, colName, val) {',
+    '  if (!keyVal || !colName || !val) return;',
+    '  var sh = ss.getSheetByName(sheetName);',
+    '  if (!sh || sh.getLastRow() < 2) return;',
+    '  var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (v) { return String(v || ""); });',
+    '  var keyIdx = hdr.indexOf(keyCol);',
+    '  var targetIdx = hdr.indexOf(colName);',
+    '  if (keyIdx < 0) return;',
+    '  if (targetIdx < 0) {',
+    '    targetIdx = hdr.length;',
+    '    sh.getRange(1, targetIdx + 1).setValue(colName);',
+    '    hdr.push(colName);',
+    '  }',
+    '  var cleanKey = String(keyVal).replace(/^\\x27/, "");',
+    '  var vals = sh.getRange(2, keyIdx + 1, sh.getLastRow() - 1, 1).getValues();',
+    '  for (var i = 0; i < vals.length; i++) {',
+    '    if (String(vals[i][0]).replace(/^\\x27/, "") === cleanKey) {',
+    '      sh.getRange(i + 2, targetIdx + 1).setValue(val);',
+    '    }',
+    '  }',
+    '}',
+    '',
     'function mapDetailSheet_(kat) {',
     '  var k = String(kat || "").toLowerCase();',
     '  if (k === "login") return "Login_Log";',
@@ -242,10 +377,14 @@ export function getGasCodeV7(): string {
     '  if (k === "request_admin") return "Request_Admin";',
     '  if (k === "pos") return "POS";',
     '  if (k === "simpin") return "Simpan_Pinjam";',
+    '  if (k === "pinjaman") return "Pinjaman_Anggota";',
     '  if (k === "subsidi") return "Subsidi";',
+    '  if (k === "produk") return "Stok_Barang_Gudang";',
     '  if (k === "gudang") return "Gudang";',
     '  if (k === "sarpras") return "Sarpras";',
+    '  if (k === "armada") return "Armada_Kendaraan";',
     '  if (k === "kendaraan") return "Kendaraan";',
+    '  if (k === "kas") return "Buku_Kas";',
     '  if (k === "open_shift") return "Open_Shift";',
     '  if (k === "shift") return "Tutup_Shift";',
     '  if (k === "audit") return "Audit_Logs";',
@@ -268,22 +407,331 @@ export function getGasCodeV7(): string {
     '    items.forEach(function (it) {',
     '      var mUrl = it.linkMedia || "";',
     '      var mName = it.namaFile || "-";',
+    '      var mFolderUrl = "";',
     '      if (it.media && (it.media.base64 || it.media.textContent)) {',
     '        var saved = savePhotoPrivate_(it.media);',
     '        if (saved.url) mUrl = saved.url;',
     '        if (saved.name) mName = saved.name;',
+    '        if (saved.folderUrl) mFolderUrl = saved.folderUrl;',
     '      }',
     '      var id = String(it.id || ("TRX-" + Date.now()));',
     '      var tgl = String(it.tanggal || new Date().toISOString());',
+    '      var dateOnly = String(it.tanggalPendek || tgl.slice(0, 10));',
+    '      var monthOnly = dateOnly.slice(0, 7);',
     '      var kat = String(it.kategori || "umum").toLowerCase();',
     '      var det = it.detail || {};',
     '      var sheet = mapDetailSheet_(kat);',
     '      if (kat === "karyawan_doc" && det.employeeId && mUrl) {',
     '        var docCol = det.docKind === "KTP" ? "Link_Foto_KTP" : det.docKind === "KK" ? "Link_Foto_KK" : det.docKind === "FOTO_WAJAH" ? "Link_Foto_Wajah" : "";',
     '        if (docCol) updateEmployeeDocLink_(ss, det.employeeId, docCol, mUrl);',
-    '        if (det.folderUrl) updateEmployeeDocLink_(ss, det.employeeId, "Folder_Drive", det.folderUrl);',
+    '        if (det.folderSub) {',
+    '          try { var empDocF = getSubfolder_("karyawan", det.folderSub); updateEmployeeDocLink_(ss, det.employeeId, "Folder_Drive", empDocF.getUrl()); } catch (_) {}',
+    '        }',
+    '      } else if (kat === "subsidi_doc" && mUrl) {',
+    '        var sDocCol = det.docKind === "KTP" ? "Link_Foto_KTP" : det.docKind === "KK" ? "Link_Foto_KK" : "";',
+    '        var sFolderUrl = mFolderUrl || "";',
+    '        if (!sFolderUrl && det.folderSub) {',
+    '          try { sFolderUrl = getSubfolder_("subsidi", det.folderSub).getUrl(); } catch (_) {}',
+    '        }',
+    '        if (det.txId && sDocCol) updateSheetCellByKey_(ss, "Subsidi", "ID", det.txId, sDocCol, mUrl);',
+    '        if (det.txId && sFolderUrl) updateSheetCellByKey_(ss, "Subsidi", "ID", det.txId, "Folder_Drive", sFolderUrl);',
+    '        if (det.nik) {',
+    '          var nikStr = "\\x27" + String(det.nik).replace(/^\\x27/, "");',
+    '          var masterHeaders = ["NIK", "No_KK", "Nama_Penerima", "Alamat", "Link_Foto_KTP", "Link_Foto_KK", "Folder_Drive", "Terakhir_Transaksi"];',
+    '          var masterPatch = { NIK: nikStr };',
+    '          if (det.kk) masterPatch.No_KK = "\\x27" + String(det.kk).replace(/^\\x27/, "");',
+    '          if (det.name) masterPatch.Nama_Penerima = det.name;',
+    '          if (det.address) masterPatch.Alamat = det.address;',
+    '          if (sDocCol) masterPatch[sDocCol] = mUrl;',
+    '          if (sFolderUrl) masterPatch.Folder_Drive = sFolderUrl;',
+    '          masterPatch.Terakhir_Transaksi = tgl;',
+    '          upsertRows_(ss, "Master_Penerima_Subsidi", masterHeaders, [masterPatch], "NIK");',
+    '        }',
+    '      } else if (sheet === "POS") {',
+    '        var posHeaders = ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Kasir", "Metode_Bayar", "Daftar_Item", "Jumlah_Item", "Total_Belanja_Rp", "Nominal_Bayar_Rp", "Kembalian_Rp", "Nominal_Transfer_Rp", "Kode_Transaksi_Bukti", "Bank_Aplikasi", "Waktu_Bukti", "Pengirim_Bukti", "Catatan_Bukti", "Nama_File", "Folder_Drive", "Link_Media", "Detail_JSON"];',
+    '        var posItemsText = Array.isArray(det.items) ? det.items.map(function (x) { return (x.name || "-") + " x" + (x.qty || 0); }).join("; ") : "-";',
+    '        var posQtySum = Array.isArray(det.items) ? det.items.reduce(function (s, x) { return s + Number(x.qty || 0); }, 0) : 0;',
+    '        upsertRows_(ss, sheet, posHeaders, [{',
+    '          ID: id,',
+    '          Tanggal: dateOnly,',
+    '          Bulan: monthOnly,',
+    '          Waktu_WIB: det.dateText || tgl,',
+    '          Kasir: det.cashier || it.sumber || "Kasir",',
+    '          Metode_Bayar: det.method || "Tunai",',
+    '          Daftar_Item: posItemsText || "-",',
+    '          Jumlah_Item: posQtySum,',
+    '          Total_Belanja_Rp: Number(det.total || 0),',
+    '          Nominal_Bayar_Rp: Number(det.paid || det.total || 0),',
+    '          Kembalian_Rp: Number(det.change || 0),',
+    '          Nominal_Transfer_Rp: Number(det.transferNominal || 0),',
+    '          Kode_Transaksi_Bukti: det.paymentRefCode || "-",',
+    '          Bank_Aplikasi: det.paymentChannel || "-",',
+    '          Waktu_Bukti: det.paymentTimeText || "-",',
+    '          Pengirim_Bukti: det.paymentSender || "-",',
+    '          Catatan_Bukti: det.paymentNote || "-",',
+    '          Nama_File: mName,',
+    '          Folder_Drive: mFolderUrl || "-",',
+    '          Link_Media: mUrl || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Simpan_Pinjam") {',
+    '        var spHeaders = ["ID", "Nama_Anggota", "NIK", "No_KK", "No_HP", "Alamat", "Simpanan_Pokok_Rp", "Simpanan_Wajib_Rp", "Simpanan_Sukarela_Rp", "Total_Simpanan_Rp", "Detail_JSON"];',
+    '        var sav = det.savings || {};',
+    '        var pok = Number(sav.pokok || 0);',
+    '        var waj = Number(sav.wajib || 0);',
+    '        var suk = Number(sav.sukarela || 0);',
+    '        upsertRows_(ss, sheet, spHeaders, [{',
+    '          ID: id,',
+    '          Nama_Anggota: det.name || it.sumber || "-",',
+    '          NIK: det.nik ? ("\\x27" + String(det.nik).replace(/^\\x27/, "")) : "-",',
+    '          No_KK: det.kk ? ("\\x27" + String(det.kk).replace(/^\\x27/, "")) : "-",',
+    '          No_HP: det.phone ? ("\\x27" + String(det.phone).replace(/^\\x27/, "")) : "-",',
+    '          Alamat: det.address || "-",',
+    '          Simpanan_Pokok_Rp: pok,',
+    '          Simpanan_Wajib_Rp: waj,',
+    '          Simpanan_Sukarela_Rp: suk,',
+    '          Total_Simpanan_Rp: pok + waj + suk,',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Pinjaman_Anggota") {',
+    '        var loanHeaders = ["ID", "ID_Anggota", "Nama_Anggota", "Plafon_Pinjaman_Rp", "Sudah_Dibayar_Rp", "Sisa_Tagihan_Rp", "Tenor_Bulan", "Status", "Keperluan", "Tanggal", "Detail_JSON"];',
+    '        var plafon = Number(det.amount || 0);',
+    '        var dibayar = Number(det.paidAmount || 0);',
+    '        upsertRows_(ss, sheet, loanHeaders, [{',
+    '          ID: id,',
+    '          ID_Anggota: det.memberId || "-",',
+    '          Nama_Anggota: det.memberName || it.sumber || "-",',
+    '          Plafon_Pinjaman_Rp: plafon,',
+    '          Sudah_Dibayar_Rp: dibayar,',
+    '          Sisa_Tagihan_Rp: Math.max(0, plafon - dibayar),',
+    '          Tenor_Bulan: Number(det.tenor || 0),',
+    '          Status: det.status || "Aktif",',
+    '          Keperluan: det.purpose || "-",',
+    '          Tanggal: dateOnly,',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Stok_Barang_Gudang") {',
+    '        var prodHeaders = ["SKU", "ID", "Nama_Barang", "Kategori", "Satuan", "Harga_Beli_Rp", "Harga_Jual_Rp", "Stok_Tersedia", "In_Transit", "Min_Stok", "Batch_Lot", "Exp_Date", "Nilai_Stok_Rp", "Detail_JSON"];',
+    '        var stkQty = Number(det.stock || 0);',
+    '        var hBeli = Number(det.buyPrice || 0);',
+    '        upsertRows_(ss, sheet, prodHeaders, [{',
+    '          SKU: det.sku || id,',
+    '          ID: det.id || id,',
+    '          Nama_Barang: det.name || it.sumber || "-",',
+    '          Kategori: det.category || "Reguler",',
+    '          Satuan: det.unit || "Pcs",',
+    '          Harga_Beli_Rp: hBeli,',
+    '          Harga_Jual_Rp: Number(det.sellPrice || 0),',
+    '          Stok_Tersedia: stkQty,',
+    '          In_Transit: Number(det.inTransit || 0),',
+    '          Min_Stok: Number(det.minStock || 0),',
+    '          Batch_Lot: det.batch || "-",',
+    '          Exp_Date: det.expDate || "-",',
+    '          Nilai_Stok_Rp: stkQty * hBeli,',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Gudang") {',
+    '        var gHeaders = ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Produk", "Jenis_Mutasi", "Qty", "Batch_Lot", "Catatan", "Detail_JSON"];',
+    '        upsertRows_(ss, sheet, gHeaders, [{',
+    '          ID: id,',
+    '          Tanggal: dateOnly,',
+    '          Bulan: monthOnly,',
+    '          Waktu_WIB: tgl,',
+    '          Produk: det.productName || it.sumber || "-",',
+    '          Jenis_Mutasi: det.type || "Masuk",',
+    '          Qty: Number(det.qty || 0),',
+    '          Batch_Lot: det.batch || "-",',
+    '          Catatan: det.note || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Sarpras") {',
+    '        var srpHeaders = ["Kode", "ID", "Nama_Aset", "Kategori", "Jumlah", "Lokasi", "Kondisi", "Tgl_Cek_Terakhir", "Koordinat", "Alamat", "Catatan", "Nama_File", "Folder_Drive", "Link_Media", "Detail_JSON"];',
+    '        var srpCoord = (det.lat !== undefined && det.lat !== null && det.lng !== undefined && det.lng !== null) ? (det.lat + ", " + det.lng) : "-";',
+    '        upsertRows_(ss, sheet, srpHeaders, [{',
+    '          Kode: det.kode || id,',
+    '          ID: det.id || id,',
+    '          Nama_Aset: det.nama || it.sumber || "-",',
+    '          Kategori: det.kategori || "Umum",',
+    '          Jumlah: Number(det.jumlah || 1),',
+    '          Lokasi: det.lokasi || "-",',
+    '          Kondisi: det.kondisi || "Baik",',
+    '          Tgl_Cek_Terakhir: det.tglCekTerakhir || dateOnly,',
+    '          Koordinat: srpCoord,',
+    '          Alamat: det.alamat || "-",',
+    '          Catatan: det.catatan || "-",',
+    '          Nama_File: mName,',
+    '          Folder_Drive: mFolderUrl || "-",',
+    '          Link_Media: mUrl || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "Kode");',
+    '      } else if (sheet === "Armada_Kendaraan") {',
+    '        var armHeaders = ["Kode", "ID", "Nama_Kendaraan", "No_Polisi", "Jenis", "Driver_Utama", "Odometer_KM", "Tangki_Liter", "Status", "Servis_Terakhir", "Servis_Berikutnya_KM", "Servis_Berikutnya_Tgl", "Cek_Terakhir", "Hasil_Cek_Terakhir", "Masa_STNK", "Catatan", "Folder_Drive", "Link_Foto_Unit", "Detail_JSON"];',
+    '        upsertRows_(ss, sheet, armHeaders, [{',
+    '          Kode: det.kode || id,',
+    '          ID: det.id || id,',
+    '          Nama_Kendaraan: det.nama || "-",',
+    '          No_Polisi: det.nopol || "-",',
+    '          Jenis: det.jenis || "-",',
+    '          Driver_Utama: det.driverUtama || "-",',
+    '          Odometer_KM: Number(det.odometerKm || 0),',
+    '          Tangki_Liter: Number(det.kapasitasTangkiLiter || 0),',
+    '          Status: det.status || "Siap Operasional",',
+    '          Servis_Terakhir: det.lastServiceDate || "-",',
+    '          Servis_Berikutnya_KM: Number(det.servisBerikutnyaKm || 0),',
+    '          Servis_Berikutnya_Tgl: det.servisBerikutnyaTgl || "-",',
+    '          Cek_Terakhir: det.lastCheckDate || "-",',
+    '          Hasil_Cek_Terakhir: det.lastCheckResult || "-",',
+    '          Masa_STNK: det.masaStnk || "-",',
+    '          Catatan: det.catatan || "-",',
+    '          Folder_Drive: mFolderUrl || "-",',
+    '          Link_Foto_Unit: mUrl || det.driveUrl || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "Kode");',
+    '      } else if (sheet === "Kendaraan") {',
+    '        var kndHeaders = ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Nama_Kendaraan", "No_Polisi", "Jenis_Log", "Driver_Petugas", "Odometer_KM", "Odo_Sebelumnya_KM", "Jarak_Tempuh_KM", "Jenis_BBM", "Liter_BBM", "Efisiensi_Km_L", "Kategori_Servis", "Bengkel_SPBU", "Target_Servis_KM", "Target_Servis_Tgl", "Hasil_Cek_Unit", "Mesin_Dihidupkan", "Durasi_Uji_Mesin_Detik", "Ringkasan_Uji_Mesin", "Skor_Checklist", "Rute", "Biaya_Rp", "Catatan", "Koordinat", "Nama_File", "Folder_Drive", "Link_Media", "Detail_JSON"];',
+    '        var odoNow = Number(det.odometerKm || 0);',
+    '        var odoPrev = Number(det.prevOdometerKm || odoNow);',
+    '        var dist = odoNow > odoPrev ? (odoNow - odoPrev) : 0;',
+    '        var eng = det.engineCheck || null;',
+    '        var chkList = Array.isArray(det.checklistItems) ? det.checklistItems : [];',
+    '        var chkPass = chkList.filter(function (c) { return c.status === "Baik"; }).length;',
+    '        var kndCoord = (det.lat !== undefined && det.lat !== null && det.lng !== undefined && det.lng !== null) ? (det.lat + ", " + det.lng) : "-";',
+    '        upsertRows_(ss, sheet, kndHeaders, [{',
+    '          ID: id,',
+    '          Tanggal: dateOnly,',
+    '          Bulan: monthOnly,',
+    '          Waktu_WIB: tgl,',
+    '          Nama_Kendaraan: det.vehicleName || "-",',
+    '          No_Polisi: det.nopol || "-",',
+    '          Jenis_Log: det.type || "BBM",',
+    '          Driver_Petugas: det.driverName || it.sumber || "-",',
+    '          Odometer_KM: odoNow,',
+    '          Odo_Sebelumnya_KM: odoPrev,',
+    '          Jarak_Tempuh_KM: dist,',
+    '          Jenis_BBM: det.fuelType || "-",',
+    '          Liter_BBM: Number(det.liters || 0),',
+    '          Efisiensi_Km_L: Number(det.efficiencyKmPerLiter || 0),',
+    '          Kategori_Servis: det.serviceCategory || "-",',
+    '          Bengkel_SPBU: det.workshop || "-",',
+    '          Target_Servis_KM: Number(det.nextServiceKm || 0),',
+    '          Target_Servis_Tgl: det.nextServiceDate || "-",',
+    '          Hasil_Cek_Unit: det.checkResult || "-",',
+    '          Mesin_Dihidupkan: eng && eng.engineStarted ? "Ya" : "-",',
+    '          Durasi_Uji_Mesin_Detik: eng ? Number(eng.warmUpSeconds || 0) : 0,',
+    '          Ringkasan_Uji_Mesin: eng ? (eng.starterCondition + " / " + eng.idleSound + " / " + eng.dashboardWarning) : "-",',
+    '          Skor_Checklist: chkList.length > 0 ? (chkPass + "/" + chkList.length + " Baik") : "-",',
+    '          Rute: det.rute || "-",',
+    '          Biaya_Rp: Number(det.cost || 0),',
+    '          Catatan: det.note || "-",',
+    '          Koordinat: kndCoord,',
+    '          Nama_File: mName,',
+    '          Folder_Drive: mFolderUrl || "-",',
+    '          Link_Media: mUrl || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Buku_Kas") {',
+    '        upsertRows_(ss, sheet, ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Buku_Kas", "Arus", "Nominal_Rp", "Ref_ID", "Keterangan", "Detail_JSON"], [{',
+    '          ID: id, Tanggal: dateOnly, Bulan: monthOnly, Waktu_WIB: tgl,',
+    '          Buku_Kas: det.book || "retail", Arus: det.type || "Masuk",',
+    '          Nominal_Rp: Number(det.amount || 0), Ref_ID: det.refId || "-",',
+    '          Keterangan: det.note || "-", Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Open_Shift") {',
+    '        var osCoord = (det.lat !== undefined && det.lat !== null && det.lng !== undefined && det.lng !== null) ? (det.lat + ", " + det.lng) : "-";',
+    '        upsertRows_(ss, sheet, ["ID", "Tanggal", "Bulan", "Waktu_Buka", "Petugas", "Peran", "Modal_Awal_Rp", "Alamat_Lokasi", "Koordinat", "Catatan_Penting", "Nama_File", "Folder_Drive", "Link_Media", "Detail_JSON"], [{',
+    '          ID: id, Tanggal: dateOnly, Bulan: monthOnly, Waktu_Buka: det.openedAt || tgl,',
+    '          Petugas: det.openedBy || it.sumber || "-", Peran: det.role || "kasir",',
+    '          Modal_Awal_Rp: Number(det.modalAwal || 0), Alamat_Lokasi: det.alamat || "-",',
+    '          Koordinat: osCoord, Catatan_Penting: det.catatanPenting || det.catatan || "-",',
+    '          Nama_File: mName, Folder_Drive: mFolderUrl || "-", Link_Media: mUrl || "-", Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Tutup_Shift") {',
+    '        var shId = String(det.id || id).replace(/_(SELFIE|STRUK|TOKEN|CCTV|TRANSFER)$/, "");',
+    '        var tsHeaders = ["ID", "Tanggal", "Bulan", "Petugas", "Peran", "Open_Shift_ID", "Waktu_Mulai", "Waktu_Selesai", "Modal_Awal_Rp", "Jumlah_Transaksi", "Tunai_Sistem_Rp", "Non_Tunai_Rp", "Kas_Fisik_Rp", "Selisih_Kas_Rp", "Nilai_Struk_Rp", "Kas_Struk_Rp", "QRIS_Struk_Rp", "Omset_Struk_Rp", "Nominal_Transfer_Rp", "Sisa_Token_kWh", "Alasan_Selisih", "Catatan_Penting", "Link_Selfie", "Link_Struk", "Link_Token", "Link_CCTV", "Link_Transfer", "Folder_Drive", "Detail_JSON"];',
+    '        var tsRow = {',
+    '          ID: shId,',
+    '          Tanggal: dateOnly,',
+    '          Bulan: monthOnly,',
+    '          Petugas: det.cashier || it.sumber || "-",',
+    '          Peran: det.role || "kasir",',
+    '          Open_Shift_ID: det.openShiftId || "-",',
+    '          Waktu_Mulai: det.periodStart || "-",',
+    '          Waktu_Selesai: det.periodEnd || tgl,',
+    '          Modal_Awal_Rp: Number(det.modalAwal || 0),',
+    '          Jumlah_Transaksi: Number(det.txCount || 0),',
+    '          Tunai_Sistem_Rp: Number(det.tunai || 0),',
+    '          Non_Tunai_Rp: Number(det.nonTunai || 0),',
+    '          Kas_Fisik_Rp: Number(det.fisik || 0),',
+    '          Selisih_Kas_Rp: Number(det.diff || 0),',
+    '          Nilai_Struk_Rp: Number(det.nilaiStrukCloseShift || 0),',
+    '          Kas_Struk_Rp: Number(det.totalKasStruk || 0),',
+    '          QRIS_Struk_Rp: Number(det.totalQrisStruk || 0),',
+    '          Omset_Struk_Rp: Number(det.totalOmsetStruk || 0),',
+    '          Nominal_Transfer_Rp: Number(det.nominalTransfer || 0),',
+    '          Sisa_Token_kWh: det.sisaTokenListrik || "-",',
+    '          Alasan_Selisih: det.alasan || "-",',
+    '          Catatan_Penting: det.catatanPenting || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        };',
+    '        if (mFolderUrl) tsRow.Folder_Drive = mFolderUrl;',
+    '        if (det.doc === "SELFIE" && mUrl) tsRow.Link_Selfie = mUrl;',
+    '        if (det.doc === "STRUK" && mUrl) tsRow.Link_Struk = mUrl;',
+    '        if (det.doc === "TOKEN" && mUrl) tsRow.Link_Token = mUrl;',
+    '        if (det.doc === "CCTV" && mUrl) tsRow.Link_CCTV = mUrl;',
+    '        if (det.doc === "TRANSFER" && mUrl) tsRow.Link_Transfer = mUrl;',
+    '        upsertRows_(ss, sheet, tsHeaders, [tsRow], "ID");',
+    '      } else if (sheet === "Login_Log") {',
+    '        var lgCoord = (det.lat !== undefined && det.lat !== null && det.lng !== undefined && det.lng !== null) ? (det.lat + ", " + det.lng) : "-";',
+    '        upsertRows_(ss, sheet, ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Nama", "Posisi", "Shift", "Lokasi", "Alamat_Lengkap", "Koordinat", "Nama_File", "Folder_Drive", "Link_Media", "Detail_JSON"], [{',
+    '          ID: id, Tanggal: dateOnly, Bulan: monthOnly, Waktu_WIB: det.timestampText || tgl,',
+    '          Nama: det.name || it.sumber || "-", Posisi: det.position || "-", Shift: det.shift || "-",',
+    '          Lokasi: det.location || "-", Alamat_Lengkap: det.alamat || "-", Koordinat: lgCoord,',
+    '          Nama_File: mName, Folder_Drive: mFolderUrl || "-", Link_Media: mUrl || "-", Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
+    '      } else if (sheet === "Subsidi") {',
+    '        var subHeaders = ["ID", "Tanggal", "Bulan", "Waktu_WIB", "NIK", "No_KK", "Nama_Penerima", "Alamat", "Kode_Barang", "Nama_Barang", "Qty", "Total_Rp", "Link_Foto_KTP", "Link_Foto_KK", "Folder_Drive", "Petugas_Verifikasi", "Detail_JSON"];',
+    '        var subFolderUrl = mFolderUrl || "";',
+    '        if (!subFolderUrl && det.folderSub) {',
+    '          try { subFolderUrl = getSubfolder_("subsidi", det.folderSub).getUrl(); } catch (_) {}',
+    '        }',
+    '        var subNikVal = det.nik ? ("\\x27" + String(det.nik).replace(/^\\x27/, "")) : "-";',
+    '        var subKkVal = det.kk ? ("\\x27" + String(det.kk).replace(/^\\x27/, "")) : "-";',
+    '        var subRow = {',
+    '          ID: id,',
+    '          Tanggal: dateOnly,',
+    '          Bulan: det.monthKey || monthOnly,',
+    '          Waktu_WIB: det.date || tgl,',
+    '          NIK: subNikVal,',
+    '          No_KK: subKkVal,',
+    '          Nama_Penerima: det.name || it.sumber || "-",',
+    '          Alamat: det.address || "-",',
+    '          Kode_Barang: det.itemId || "-",',
+    '          Nama_Barang: det.itemName || "-",',
+    '          Qty: Number(det.qty || 1),',
+    '          Total_Rp: Number(det.total || 0),',
+    '          Petugas_Verifikasi: det.verifiedBy || "-",',
+    '          Detail_JSON: JSON.stringify(det)',
+    '        };',
+    '        if (det.ktpDriveUrl) subRow.Link_Foto_KTP = det.ktpDriveUrl;',
+    '        if (det.kkDriveUrl) subRow.Link_Foto_KK = det.kkDriveUrl;',
+    '        if (subFolderUrl) subRow.Folder_Drive = subFolderUrl;',
+    '        upsertRows_(ss, "Subsidi", subHeaders, [subRow], "ID");',
+    '        if (det.nik) {',
+    '          var mHeaders = ["NIK", "No_KK", "Nama_Penerima", "Alamat", "Link_Foto_KTP", "Link_Foto_KK", "Folder_Drive", "Terakhir_Transaksi"];',
+    '          var mRow = {',
+    '            NIK: subNikVal,',
+    '            No_KK: subKkVal,',
+    '            Nama_Penerima: det.name || it.sumber || "-",',
+    '            Alamat: det.address || "-",',
+    '            Terakhir_Transaksi: det.date || tgl',
+    '          };',
+    '          if (det.ktpDriveUrl) mRow.Link_Foto_KTP = det.ktpDriveUrl;',
+    '          if (det.kkDriveUrl) mRow.Link_Foto_KK = det.kkDriveUrl;',
+    '          if (subFolderUrl) mRow.Folder_Drive = subFolderUrl;',
+    '          upsertRows_(ss, "Master_Penerima_Subsidi", mHeaders, [mRow], "NIK");',
+    '        }',
     '      } else if (sheet === "Daftar_Karyawan") {',
-    '        var empHeaders = ["ID", "Nama_Karyawan", "Posisi_Jabatan", "Shift_Utama", "Pola_Hari_Masuk", "Status_Aktif", "NIK", "No_KK", "Nama_Kepala_Keluarga", "Tempat_Lahir", "Tanggal_Lahir", "Jenis_Kelamin", "Agama", "Status_Perkawinan", "Gol_Darah", "Pendidikan", "Jurusan", "Alamat_KTP", "RT_RW", "Kelurahan", "Kecamatan", "Kota_Kabupaten", "Kode_Pos", "No_HP_Pribadi", "Email", "Kontak_Darurat_Nama", "Hubungan_Darurat", "No_HP_Darurat", "Alamat_Domisili", "Koordinat_Rumah", "Link_Shareloc_Rumah", "Tanggal_Mulai_Kerja", "Bank", "No_Rekening", "NPWP", "BPJS_Kesehatan", "BPJS_Ketenagakerjaan", "Catatan_HR", "Link_Foto_KTP", "Link_Foto_KK", "Link_Foto_Wajah", "Folder_Drive", "Terakhir_Diperbarui", "Nama_File", "Link_Drive", "Detail_JSON"];',
+    '        var empHeaders = ["ID", "Nama_Karyawan", "Posisi_Jabatan", "Shift_Utama", "Pola_Hari_Masuk", "Status_Aktif", "NIK", "No_KK", "Nama_Kepala_Keluarga", "Tempat_Lahir", "Tanggal_Lahir", "Jenis_Kelamin", "Agama", "Status_Perkawinan", "Gol_Darah", "Pendidikan", "Jurusan", "Alamat_KTP", "RT_RW", "Kelurahan", "Kecamatan", "Kota_Kabupaten", "Kode_Pos", "No_HP_Pribadi", "Email", "Kontak_Darurat_Nama", "Hubungan_Darurat", "No_HP_Darurat", "Alamat_Domisili", "Koordinat_Rumah", "Link_Shareloc_Rumah", "Tanggal_Mulai_Kerja", "Bank", "No_Rekening", "NPWP", "BPJS_Kesehatan", "BPJS_Ketenagakerjaan", "Catatan_HR", "Link_Foto_KTP", "Link_Foto_KK", "Link_Foto_Wajah", "Folder_Drive", "Terakhir_Diperbarui", "Detail_JSON"];',
     '        var empRow = {',
     '          ID: id,',
     '          Nama_Karyawan: det.name || it.sumber || "-",',
@@ -324,8 +772,6 @@ export function getGasCodeV7(): string {
     '          BPJS_Ketenagakerjaan: det.bpjsKetenagakerjaan ? ("\\x27" + String(det.bpjsKetenagakerjaan)) : "-",',
     '          Catatan_HR: det.catatanHr || "-",',
     '          Terakhir_Diperbarui: tgl,',
-    '          Nama_File: mName,',
-    '          Link_Drive: mUrl || "-",',
     '          Detail_JSON: JSON.stringify(det)',
     '        };',
     '        if (det.ktpDriveUrl) empRow.Link_Foto_KTP = det.ktpDriveUrl;',
@@ -351,8 +797,10 @@ export function getGasCodeV7(): string {
     '        }], "ID");',
     '      } else if (sheet === "Absensi") {',
     '        var coord = (det.lat !== undefined && det.lat !== null && det.lng !== undefined && det.lng !== null) ? (det.lat + ", " + det.lng) : "-";',
-    '        upsertRows_(ss, sheet, ["ID", "Waktu_WIB", "Nama_Karyawan", "Jenis_Absensi", "Lokasi", "Koordinat", "Alamat_Lengkap", "Catatan", "Mode", "Nama_File", "Link_Drive", "Detail_JSON"], [{',
+    '        upsertRows_(ss, sheet, ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Nama_Karyawan", "Jenis_Absensi", "Lokasi", "Koordinat", "Alamat_Lengkap", "Catatan", "Mode", "Nama_File", "Folder_Drive", "Link_Drive", "Detail_JSON"], [{',
     '          ID: id,',
+    '          Tanggal: dateOnly,',
+    '          Bulan: monthOnly,',
     '          Waktu_WIB: det.timestampText || tgl,',
     '          Nama_Karyawan: det.employeeName || it.sumber || "-",',
     '          Jenis_Absensi: det.status || "-",',
@@ -362,6 +810,7 @@ export function getGasCodeV7(): string {
     '          Catatan: det.note || "-",',
     '          Mode: det.isRevised ? "Revisi" : "Otomatis",',
     '          Nama_File: mName,',
+    '          Folder_Drive: mFolderUrl || "-",',
     '          Link_Drive: mUrl || "-",',
     '          Detail_JSON: JSON.stringify(det)',
     '        }], "ID");',
@@ -383,16 +832,23 @@ export function getGasCodeV7(): string {
     '          Waktu_Proses: det.reviewedAt || "-",',
     '          Detail_JSON: JSON.stringify(det)',
     '        }], "ID");',
+    '      } else if (sheet === "Audit_Logs") {',
+    '        upsertRows_(ss, sheet, ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Petugas", "Peran", "Aksi", "Ref_ID", "Ringkasan", "Detail_JSON"], [{',
+    '          ID: id, Tanggal: dateOnly, Bulan: monthOnly, Waktu_WIB: tgl,',
+    '          Petugas: det.userName || it.sumber || "web", Peran: det.role || "-",',
+    '          Aksi: det.action || "-", Ref_ID: det.refId || "-",',
+    '          Ringkasan: it.ringkasan || det.detail || "-", Detail_JSON: JSON.stringify(det)',
+    '        }], "ID");',
     '      } else if (sheet) {',
-    '        upsertRows_(ss, sheet, ["ID", "Tanggal_Waktu", "Sumber", "Kategori", "Ringkasan", "Nama_File", "Link_Media", "Detail_JSON"], [{',
-    '          ID: id, Tanggal_Waktu: tgl, Sumber: it.sumber || "web", Kategori: kat,',
-    '          Ringkasan: it.ringkasan || "", Nama_File: mName, Link_Media: mUrl || "-",',
+    '        upsertRows_(ss, sheet, ["ID", "Tanggal", "Bulan", "Waktu_WIB", "Sumber", "Kategori", "Ringkasan", "Nama_File", "Folder_Drive", "Link_Media", "Detail_JSON"], [{',
+    '          ID: id, Tanggal: dateOnly, Bulan: monthOnly, Waktu_WIB: tgl, Sumber: it.sumber || "web", Kategori: kat,',
+    '          Ringkasan: it.ringkasan || "", Nama_File: mName, Folder_Drive: mFolderUrl || "-", Link_Media: mUrl || "-",',
     '          Detail_JSON: JSON.stringify(det)',
     '        }], "ID");',
     '      }',
     '      if (kat === "audit") {',
     '        shiftActivityRows.push({',
-    '          ID: id, Tanggal_Waktu: tgl, Shift_ID: det.shiftId || "-",',
+    '          ID: id, Tanggal: dateOnly, Bulan: monthOnly, Tanggal_Waktu: tgl, Shift_ID: det.shiftId || "-",',
     '          Shift_Label: det.shiftLabel || "-", Login_ID: det.loginId || "-",',
     '          Petugas: det.userName || it.sumber || "-", Posisi: det.userPosition || "-",',
     '          Peran: det.role || it.sumber || "-", Aksi: det.action || "-",',
@@ -402,15 +858,17 @@ export function getGasCodeV7(): string {
     '      }',
     '      logRows.push({',
     '        ID_Transaksi: id + (kat === "karyawan" ? "_KARYAWAN" : kat === "jadwal" ? "_JADWAL" : ""),',
-    '        Tanggal_Waktu: tgl, Sumber_Pengirim: it.sumber || "web",',
+    '        Tanggal: dateOnly, Bulan: monthOnly, Tanggal_Waktu: tgl, Sumber_Pengirim: it.sumber || "web",',
     '        Kategori: kat, Isi_Pesan_Ringkas: it.ringkasan || "", Nama_File_Media: mName,',
     '        Link_Media: mUrl || "-", Status: "synced"',
     '      });',
     '    });',
     '    if (shiftActivityRows.length) {',
-    '      upsertRows_(ss, "Log_Aktivitas_Shift", ["ID", "Tanggal_Waktu", "Shift_ID", "Shift_Label", "Login_ID", "Petugas", "Posisi", "Peran", "Aksi", "Ref_ID", "Detail", "Status"], shiftActivityRows, "ID");',
+    '      upsertRows_(ss, "Log_Aktivitas_Shift", ["ID", "Tanggal", "Bulan", "Tanggal_Waktu", "Shift_ID", "Shift_Label", "Login_ID", "Petugas", "Posisi", "Peran", "Aksi", "Ref_ID", "Detail", "Status"], shiftActivityRows, "ID");',
     '    }',
-    '    upsertRows_(ss, "Log_Terpadu", ["ID_Transaksi", "Tanggal_Waktu", "Sumber_Pengirim", "Kategori", "Isi_Pesan_Ringkas", "Nama_File_Media", "Link_Media", "Status"], logRows, "ID_Transaksi");',
+    '    if (logRows.length) {',
+    '      upsertRows_(ss, "Log_Terpadu", ["ID_Transaksi", "Tanggal", "Bulan", "Tanggal_Waktu", "Sumber_Pengirim", "Kategori", "Isi_Pesan_Ringkas", "Nama_File_Media", "Link_Media", "Status"], logRows, "ID_Transaksi");',
+    '    }',
     '    if (Array.isArray(d.reportArchives) && d.reportArchives.length) {',
     '      upsertRows_(ss, "Arsip_Laporan", ["id", "periode", "label", "rentangTanggal", "KPI_JSON", "dibuatOleh", "waktuDibuat", "syncStatus"], d.reportArchives.map(function (ar) {',
     '        return {',
@@ -419,6 +877,7 @@ export function getGasCodeV7(): string {
     '        };',
     '      }), "id");',
     '    }',
+    '    refreshExecutiveSummary_(ss);',
     '    return jsonOut_({ ok: true, syncedItems: logRows.length, syncedArchives: (d.reportArchives || []).length });',
     '  } catch (err) {',
     '    return jsonOut_({ ok: false, error: String(err) });',
@@ -434,6 +893,10 @@ export function countPendingSync(state: AppState): number {
     state.loginLogs.filter((x) => x.syncStatus === 'pending').length +
     state.employees.filter((x) => x.syncStatus === 'pending').length +
     (state.adminRequests || []).filter((x) => x.syncStatus === 'pending').length +
+    (state.products || []).filter((x) => x.syncStatus === 'pending').length +
+    (state.members || []).filter((x) => x.syncStatus === 'pending').length +
+    (state.loans || []).filter((x) => x.syncStatus === 'pending').length +
+    (state.cashLogs || []).filter((x) => x.syncStatus === 'pending').length +
     state.transactions.filter((x) => x.syncStatus === 'pending').length +
     state.subsidyRecords.filter((x) => x.syncStatus === 'pending').length +
     state.attendance.filter((x) => x.syncStatus === 'pending').length +
@@ -451,6 +914,7 @@ export function countPendingSync(state: AppState): number {
 interface OutboundItem {
   id: string;
   tanggal: string;
+  tanggalPendek?: string;
   sumber: string;
   kategori: string;
   ringkasan: string;
@@ -472,6 +936,68 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
   const todayKey = getWibDateKey();
   const csvEsc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
+  // 1. Produk Gudang (Stok_Barang_Gudang)
+  for (const p of (state.products || []).filter((x) => x.syncStatus === 'pending')) {
+    items.push({
+      id: p.id,
+      tanggal: new Date().toISOString(),
+      tanggalPendek: todayKey,
+      sumber: p.name,
+      kategori: 'produk',
+      ringkasan: `[Stok Gudang] ${p.sku} · ${p.name} (${p.stock} ${p.unit})`,
+      namaFile: '-',
+      detail: { ...p },
+    });
+  }
+
+  // 2. Anggota Simpan Pinjam (Simpan_Pinjam)
+  for (const m of (state.members || []).filter((x) => x.syncStatus === 'pending')) {
+    const totalSav = safeNum(m.savings.pokok) + safeNum(m.savings.wajib) + safeNum(m.savings.sukarela);
+    items.push({
+      id: m.id,
+      tanggal: new Date().toISOString(),
+      tanggalPendek: todayKey,
+      sumber: m.name,
+      kategori: 'simpin',
+      ringkasan: `[Anggota] ${m.name} · Total Simpanan ${formatRp(totalSav)}`,
+      namaFile: '-',
+      detail: { ...m },
+    });
+  }
+
+  // 3. Pinjaman Anggota (Pinjaman_Anggota)
+  const memberNameMap = new Map(state.members.map((m) => [m.id, m.name]));
+  for (const ln of (state.loans || []).filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(ln.createdAt);
+    const mName = memberNameMap.get(ln.memberId) || ln.memberId;
+    items.push({
+      id: ln.id,
+      tanggal: ln.createdAt || new Date().toISOString(),
+      tanggalPendek: dp.date,
+      sumber: mName,
+      kategori: 'pinjaman',
+      ringkasan: `[Pinjaman] ${mName} · ${formatRp(ln.amount)} (${ln.status})`,
+      namaFile: '-',
+      detail: { ...ln, memberName: mName },
+    });
+  }
+
+  // 4. Buku Kas (Buku_Kas)
+  for (const csh of (state.cashLogs || []).filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(csh.date);
+    items.push({
+      id: csh.id,
+      tanggal: csh.date,
+      tanggalPendek: dp.date,
+      sumber: csh.book,
+      kategori: 'kas',
+      ringkasan: `[Kas ${csh.book}] ${csh.type} ${formatRp(csh.amount)} · ${csh.note}`,
+      namaFile: '-',
+      detail: { ...csh },
+    });
+  }
+
+  // 5. Karyawan & Jadwal
   const pendingEmployees = state.employees.filter((x) => x.syncStatus === 'pending');
   if (pendingEmployees.length > 0) {
     const rosterCsv = [
@@ -595,10 +1121,11 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           .map(([dt, ov]) => `${dt}: ${ov.status}${ov.note ? ` (${ov.note})` : ''}`)
           .join(' | ') || '-';
       const updated = emp.updatedAt || new Date().toISOString();
+      const dp = getWibParts(updated);
       const safeName = cleanFileName(emp.name);
-      const folderSub = `${cleanFileName(emp.id)}_${safeName}`.slice(0, 60);
+      const empIdSeg = emp.nik ? `NIK-${cleanFileName(emp.nik)}` : cleanFileName(emp.id);
+      const folderSub = `${safeName}_${empIdSeg}`.slice(0, 90);
 
-      // Strip base64 images from Detail_JSON to stay well under Sheets cell limit
       const empMeta: Record<string, unknown> = { ...emp, polaSummary, folderSub };
       delete empMeta.photo;
       delete empMeta.ktpPhoto;
@@ -607,6 +1134,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
       items.push({
         id: emp.id,
         tanggal: updated,
+        tanggalPendek: dp.date,
         sumber: emp.name,
         kategori: 'karyawan',
         ringkasan: `${emp.name} (${emp.role}) · ${emp.active === false ? 'Non-Aktif' : 'Aktif'} · ${polaSummary}`,
@@ -624,22 +1152,24 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
             : null,
       });
 
-      // Neat per-employee private Drive subfolder files: KTP, KK, Foto Wajah
+      const empNikSuffix = emp.nik ? `NIK-${cleanFileName(emp.nik)}` : cleanFileName(emp.id);
+      const empKkSuffix = emp.noKk ? `KK-${cleanFileName(emp.noKk)}` : cleanFileName(emp.id);
       const docUploads: Array<{
         docKind: 'KTP' | 'KK' | 'FOTO_WAJAH';
         dataUrl?: string;
         fileName: string;
         label: string;
       }> = [
-        { docKind: 'KTP', dataUrl: emp.ktpPhoto, fileName: `KTP_${safeName}_${cleanFileName(emp.id)}.jpg`, label: 'Foto e-KTP' },
-        { docKind: 'KK', dataUrl: emp.kkPhoto, fileName: `KK_${safeName}_${cleanFileName(emp.id)}.jpg`, label: 'Foto KK' },
-        { docKind: 'FOTO_WAJAH', dataUrl: emp.photo, fileName: `Foto_Wajah_${safeName}_${cleanFileName(emp.id)}.jpg`, label: 'Foto Wajah' },
+        { docKind: 'KTP', dataUrl: emp.ktpPhoto, fileName: `KTP_${safeName}_${empNikSuffix}.jpg`, label: 'Foto e-KTP' },
+        { docKind: 'KK', dataUrl: emp.kkPhoto, fileName: `KK_${safeName}_${empKkSuffix}.jpg`, label: 'Foto KK' },
+        { docKind: 'FOTO_WAJAH', dataUrl: emp.photo, fileName: `Foto_Wajah_${safeName}_${empNikSuffix}.jpg`, label: 'Foto Wajah' },
       ];
       docUploads.forEach((doc) => {
         if (!doc.dataUrl || !doc.dataUrl.startsWith('data:image/')) return;
         items.push({
           id: `${emp.id}_${doc.docKind}`,
           tanggal: updated,
+          tanggalPendek: dp.date,
           sumber: emp.name,
           kategori: 'karyawan_doc',
           ringkasan: `${doc.label} · ${emp.name} (karyawan/${folderSub}/)`,
@@ -664,10 +1194,11 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
       items.push({
         id: emp.id,
         tanggal: updated,
+        tanggalPendek: dp.date,
         sumber: emp.name,
         kategori: 'jadwal',
         ringkasan: `${emp.name} (${emp.role}) · ${emp.defaultShift || 'Shift Pagi'} · ${polaSummary}`,
-        namaFile: idx === 0 ? 'Rekap_Jadwal_Karyawan_KDKMP.csv' : '-',
+        namaFile: idx === 0 ? `Jadwal_${dp.date}.csv` : '-',
         detail: {
           ...empMeta,
           todayStatusLabel: `${daily.schedule.status} (${daily.presenceLabel})`,
@@ -677,7 +1208,8 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           idx === 0
             ? {
                 folder: 'jadwal',
-                fileName: 'Rekap_Jadwal_Karyawan_KDKMP.csv',
+                subfolder: dp.month,
+                fileName: `Jadwal_${dp.date}.csv`,
                 mimeType: 'text/csv',
                 textContent: scheduleCsv,
                 overwrite: true,
@@ -687,6 +1219,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 6. Request Admin
   const pendingRequests = (state.adminRequests || []).filter((x) => x.syncStatus === 'pending');
   if (pendingRequests.length > 0) {
     const reqCsv = [
@@ -710,6 +1243,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     ].join('\n');
 
     pendingRequests.forEach((rq, idx) => {
+      const dp = getWibParts(rq.createdAt);
       const detailSummary = [
         rq.targetRole ? `Posisi: ${rq.targetRole}` : '',
         rq.requestedScheduleStatus ? `Jadwal: ${rq.requestedScheduleStatus}` : '',
@@ -721,6 +1255,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
       items.push({
         id: rq.id,
         tanggal: rq.createdAt,
+        tanggalPendek: dp.date,
         sumber: rq.requesterName,
         kategori: 'request_admin',
         ringkasan: `[${rq.status}] ${rq.actionKind} - ${rq.targetEmployeeName}${detailSummary ? ` (${detailSummary})` : ''}`,
@@ -730,6 +1265,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           idx === 0
             ? {
                 folder: 'karyawan',
+                subfolder: `Request_Admin/${dp.month}`,
                 fileName: 'Rekap_Request_Admin_KDKMP.csv',
                 mimeType: 'text/csv',
                 textContent: reqCsv,
@@ -740,14 +1276,17 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 7. Absensi (Organized by Bulan/Tanggal_Jenis)
   for (const a of state.attendance.filter((x) => x.syncStatus === 'pending')) {
-    const attDatePart = (a.timestampISO || '').slice(0, 10) || todayKey;
+    const dp = getWibParts(a.timestampISO);
+    const attSub = `${dp.month}/${dp.date}_${cleanFileName(a.status)}`;
     const attFname = a.photo
-      ? `${attDatePart}_${cleanFileName(a.employeeName)}_${cleanFileName(a.status)}_${cleanFileName(a.id)}.jpg`
+      ? `${dp.date}_${dp.time}_${cleanFileName(a.employeeName)}_${cleanFileName(a.status)}_${cleanFileName(a.id)}.jpg`
       : '-';
     items.push({
       id: a.id,
       tanggal: a.timestampISO || a.timestampText,
+      tanggalPendek: dp.date,
       sumber: a.employeeName,
       kategori: 'absensi',
       ringkasan: `${a.status} - ${a.location}`,
@@ -770,6 +1309,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         a.photo && a.photo.startsWith('data:image')
           ? {
               folder: 'absensi',
+              subfolder: attSub,
               fileName: attFname,
               mimeType: 'image/jpeg',
               base64: a.photo,
@@ -778,78 +1318,204 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
-  for (const r of state.subsidyRecords.filter((x) => x.syncStatus === 'pending')) {
-    const baseDetail = {
-      id: r.id,
-      date: r.date,
-      monthKey: r.monthKey,
-      nik: maskId(r.nik),
-      kk: maskId(r.kk),
-      name: r.name,
-      address: r.address,
-      itemId: r.itemId,
-      itemName: r.itemName,
-      qty: r.qty,
-      total: r.total,
-      verifiedBy: r.verifiedBy,
-    };
-    const hasKtp = r.ktpPhoto && r.ktpPhoto.startsWith('data:image');
-    const hasKk = r.kkPhoto && r.kkPhoto.startsWith('data:image');
-    if (hasKtp) {
-      items.push({
-        id: `${r.id}_KTP`,
-        tanggal: r.date,
-        sumber: r.name,
-        kategori: 'subsidi',
-        ringkasan: `${r.itemName} x${r.qty} (${maskId(r.kk)}) - KTP`,
-        namaFile: `${cleanFileName(r.id)}_KTP.jpg`,
-        detail: { ...baseDetail, doc: 'KTP' },
-        media: {
-          folder: 'subsidi',
-          fileName: `${cleanFileName(r.id)}_KTP.jpg`,
-          mimeType: 'image/jpeg',
-          base64: r.ktpPhoto,
-        },
-      });
+  // 8. Subsidi (Master Index + Cross-Referenced Drive Folder Nama_NIK_KK + KTP/KK + Monthly CSV)
+  const pendingSubsidy = state.subsidyRecords.filter((x) => x.syncStatus === 'pending');
+  if (pendingSubsidy.length > 0) {
+    const citizenMaster = new Map<
+      string,
+      {
+        nik: string;
+        kk: string;
+        name: string;
+        address: string;
+        ktpDriveUrl: string;
+        kkDriveUrl: string;
+        lastDate: string;
+        count: number;
+      }
+    >();
+    for (const rec of state.subsidyRecords) {
+      const cNik = String(rec.nik || '').replace(/\D/g, '') || rec.nik;
+      const cKk = String(rec.kk || '').replace(/\D/g, '') || rec.kk;
+      const ex = citizenMaster.get(cNik);
+      if (!ex) {
+        citizenMaster.set(cNik, {
+          nik: cNik,
+          kk: cKk,
+          name: rec.name,
+          address: rec.address,
+          ktpDriveUrl: rec.ktpDriveUrl || '',
+          kkDriveUrl: rec.kkDriveUrl || '',
+          lastDate: rec.date,
+          count: 1,
+        });
+      } else {
+        ex.count += 1;
+        if (!ex.ktpDriveUrl && rec.ktpDriveUrl) ex.ktpDriveUrl = rec.ktpDriveUrl;
+        if (!ex.kkDriveUrl && rec.kkDriveUrl) ex.kkDriveUrl = rec.kkDriveUrl;
+      }
     }
-    if (hasKk) {
-      items.push({
-        id: `${r.id}_KK`,
-        tanggal: r.date,
-        sumber: r.name,
-        kategori: 'subsidi',
-        ringkasan: `${r.itemName} x${r.qty} (${maskId(r.kk)}) - KK`,
-        namaFile: `${cleanFileName(r.id)}_KK.jpg`,
-        detail: { ...baseDetail, doc: 'KK' },
-        media: {
-          folder: 'subsidi',
-          fileName: `${cleanFileName(r.id)}_KK.jpg`,
-          mimeType: 'image/jpeg',
-          base64: r.kkPhoto,
-        },
-      });
-    }
-    if (!hasKtp && !hasKk) {
+
+    const masterCsv = [
+      [
+        'NIK',
+        'No_KK',
+        'Nama_Penerima',
+        'Alamat',
+        'Folder_Drive',
+        'Link_Foto_KTP',
+        'Link_Foto_KK',
+        'Jumlah_Transaksi',
+        'Terakhir_Transaksi',
+      ].join(','),
+      ...Array.from(citizenMaster.values()).map((c) => {
+        const folderLabel = `${cleanFileName(c.name)}_NIK-${cleanFileName(c.nik)}_KK-${cleanFileName(c.kk)}`.slice(
+          0,
+          110
+        );
+        return [
+          csvEsc(c.nik ? `'${c.nik}` : ''),
+          csvEsc(c.kk ? `'${c.kk}` : ''),
+          csvEsc(c.name),
+          csvEsc(c.address),
+          csvEsc(folderLabel),
+          csvEsc(c.ktpDriveUrl),
+          csvEsc(c.kkDriveUrl),
+          csvEsc(c.count),
+          csvEsc(c.lastDate),
+        ].join(',');
+      }),
+    ].join('\n');
+
+    pendingSubsidy.forEach((r, idx) => {
+      const dp = getWibParts(r.date);
+      const cleanNik = String(r.nik || '').replace(/\D/g, '') || cleanFileName(r.nik);
+      const cleanKk = String(r.kk || '').replace(/\D/g, '') || cleanFileName(r.kk);
+      const safeName = cleanFileName(r.name || 'Penerima');
+      const folderSub = `${safeName}_NIK-${cleanNik}_KK-${cleanKk}`.slice(0, 110);
+      const masterInfo = citizenMaster.get(cleanNik);
+      const knownKtpUrl = r.ktpDriveUrl || masterInfo?.ktpDriveUrl || '';
+      const knownKkUrl = r.kkDriveUrl || masterInfo?.kkDriveUrl || '';
+
+      const baseDetail: Record<string, unknown> = {
+        id: r.id,
+        date: r.date,
+        monthKey: r.monthKey || dp.month,
+        nik: cleanNik,
+        kk: cleanKk,
+        name: r.name,
+        address: r.address,
+        itemId: r.itemId,
+        itemName: r.itemName,
+        qty: r.qty,
+        total: r.total,
+        verifiedBy: r.verifiedBy,
+        folderSub,
+        ...(knownKtpUrl ? { ktpDriveUrl: knownKtpUrl } : {}),
+        ...(knownKkUrl ? { kkDriveUrl: knownKkUrl } : {}),
+      };
+
       items.push({
         id: r.id,
         tanggal: r.date,
+        tanggalPendek: dp.date,
         sumber: r.name,
         kategori: 'subsidi',
-        ringkasan: `${r.itemName} x${r.qty} (${maskId(r.kk)})`,
-        namaFile: '-',
+        ringkasan: `${r.name} · ${r.itemName} x${r.qty} (NIK ${cleanNik} · KK ${cleanKk})`,
+        namaFile: idx === 0 ? 'Master_Penerima_Subsidi_KDKMP.csv' : `subsidi/${folderSub}/`,
         detail: baseDetail,
+        media:
+          idx === 0
+            ? {
+                folder: 'subsidi',
+                fileName: 'Master_Penerima_Subsidi_KDKMP.csv',
+                mimeType: 'text/csv',
+                textContent: masterCsv,
+                overwrite: true,
+              }
+            : null,
       });
-    }
+
+      const hasKtp = r.ktpPhoto && r.ktpPhoto.startsWith('data:image');
+      const hasKk = r.kkPhoto && r.kkPhoto.startsWith('data:image');
+      const ktpFile = `KTP_${safeName}_NIK-${cleanNik}_KK-${cleanKk}.jpg`;
+      const kkFile = `KK_${safeName}_KK-${cleanKk}_NIK-${cleanNik}.jpg`;
+
+      if (hasKtp && !knownKtpUrl) {
+        items.push({
+          id: `${r.id}_KTP`,
+          tanggal: r.date,
+          tanggalPendek: dp.date,
+          sumber: r.name,
+          kategori: 'subsidi_doc',
+          ringkasan: `KTP ${r.name} (NIK ${cleanNik} · KK ${cleanKk})`,
+          namaFile: ktpFile,
+          detail: {
+            txId: r.id,
+            nik: cleanNik,
+            kk: cleanKk,
+            name: r.name,
+            address: r.address,
+            docKind: 'KTP',
+            folderSub,
+          },
+          media: {
+            folder: 'subsidi',
+            subfolder: folderSub,
+            fileName: ktpFile,
+            mimeType: 'image/jpeg',
+            base64: r.ktpPhoto,
+            overwrite: true,
+          },
+        });
+      }
+
+      if (hasKk && !knownKkUrl) {
+        items.push({
+          id: `${r.id}_KK`,
+          tanggal: r.date,
+          tanggalPendek: dp.date,
+          sumber: r.name,
+          kategori: 'subsidi_doc',
+          ringkasan: `KK ${r.name} (KK ${cleanKk} · NIK ${cleanNik})`,
+          namaFile: kkFile,
+          detail: {
+            txId: r.id,
+            nik: cleanNik,
+            kk: cleanKk,
+            name: r.name,
+            address: r.address,
+            docKind: 'KK',
+            folderSub,
+          },
+          media: {
+            folder: 'subsidi',
+            subfolder: folderSub,
+            fileName: kkFile,
+            mimeType: 'image/jpeg',
+            base64: r.kkPhoto,
+            overwrite: true,
+          },
+        });
+      }
+    });
   }
 
+  // 9. Sarpras (Organized by Kategori_Lokasi)
   for (const s of state.sarpras.filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(s.tglCekTerakhir);
+    const srpSub = `${cleanFileName(s.kategori)}_${cleanFileName(s.lokasi)}`;
+    const srpFname = s.foto
+      ? `${dp.date}_${cleanFileName(s.kode)}_${cleanFileName(s.nama)}_${cleanFileName(s.kondisi)}.jpg`
+      : '-';
     items.push({
       id: s.kode || s.id,
       tanggal: s.tglCekTerakhir,
+      tanggalPendek: dp.date,
       sumber: s.lokasi,
       kategori: 'sarpras',
       ringkasan: `${s.nama} (${s.kondisi})`,
-      namaFile: s.foto ? `${cleanFileName(s.kode)}.jpg` : '-',
+      namaFile: srpFname,
       detail: {
         id: s.id,
         kode: s.kode,
@@ -869,55 +1535,83 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         s.foto && s.foto.startsWith('data:image')
           ? {
               folder: 'sarpras',
-              fileName: `${cleanFileName(s.kode)}.jpg`,
+              subfolder: srpSub,
+              fileName: srpFname,
               mimeType: 'image/jpeg',
               base64: s.foto,
+              overwrite: true,
             }
           : null,
     });
   }
 
+  // 10. Armada Kendaraan (Armada_Kendaraan sheet & Drive Nopol_Nama/Unit/)
   for (const v of state.vehicles.filter((x) => x.syncStatus === 'pending')) {
+    const unitSub = `${cleanFileName(v.nopol)}_${cleanFileName(v.nama)}/Unit`;
+    const unitFname = v.foto
+      ? `Foto_Unit_${cleanFileName(v.kode)}_${cleanFileName(v.nopol)}.jpg`
+      : '-';
     items.push({
       id: v.kode || v.id,
       tanggal: v.servisBerikutnyaTgl || new Date().toISOString(),
+      tanggalPendek: todayKey,
       sumber: v.driverUtama || v.nopol,
-      kategori: 'kendaraan',
+      kategori: 'armada',
       ringkasan: `[Armada] ${v.nama} (${v.nopol}) · ${v.odometerKm} km · ${v.status}`,
-      namaFile: v.foto ? `${cleanFileName(v.kode)}.jpg` : '-',
+      namaFile: unitFname,
       detail: { ...v, recordKind: 'vehicle' },
       media:
         v.foto && v.foto.startsWith('data:image')
           ? {
               folder: 'kendaraan',
-              fileName: `${cleanFileName(v.kode)}.jpg`,
+              subfolder: unitSub,
+              fileName: unitFname,
               mimeType: 'image/jpeg',
               base64: v.foto,
+              overwrite: true,
             }
           : null,
     });
   }
 
+  // 11. Log BBM, Servis, Cek Kendaraan & Operasional (Drive Nopol_Nama/{YYYY-MM}_{SubType}/)
   for (const vl of state.vehicleLogs.filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(vl.date);
+    const typeTag =
+      vl.type === 'BBM'
+        ? 'BBM'
+        : vl.type === 'Perawatan'
+          ? 'Servis'
+          : vl.type === 'Cek Kendaraan'
+            ? 'Cek_Unit'
+            : 'Operasional';
+    const vehSub = `${cleanFileName(vl.nopol)}_${cleanFileName(vl.vehicleName)}/${dp.month}_${typeTag}`;
+    const fname = vl.photo
+      ? `${dp.date}_${typeTag}_${cleanFileName(vl.driverName)}_${vl.odometerKm}km_${cleanFileName(vl.id)}.jpg`
+      : '-';
     const label =
       vl.type === 'BBM'
         ? `BBM ${vl.liters || 0}L (${formatRp(vl.cost)})`
         : vl.type === 'Perawatan'
           ? `Servis ${vl.serviceCategory || 'Perawatan'} (${formatRp(vl.cost)})`
-          : `Operasional ${vl.rute || ''}`;
+          : vl.type === 'Cek Kendaraan'
+            ? `Cek Unit: ${vl.checkResult || 'Selesai'}${vl.engineCheck?.engineStarted ? ' (Mesin Dicek)' : ''}`
+            : `Operasional ${vl.rute || ''}`;
     items.push({
       id: vl.id,
       tanggal: vl.date,
+      tanggalPendek: dp.date,
       sumber: vl.driverName || vl.nopol,
       kategori: 'kendaraan',
       ringkasan: `${vl.vehicleName} (${vl.nopol}) · ${label} · ${vl.odometerKm} km`,
-      namaFile: vl.photo ? `${cleanFileName(vl.id)}.jpg` : '-',
+      namaFile: fname,
       detail: { ...vl, recordKind: 'vehicleLog' },
       media:
         vl.photo && vl.photo.startsWith('data:image')
           ? {
               folder: 'kendaraan',
-              fileName: `${cleanFileName(vl.id)}.jpg`,
+              subfolder: vehSub,
+              fileName: fname,
               mimeType: 'image/jpeg',
               base64: vl.photo,
             }
@@ -925,19 +1619,25 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 12. POS (Organized by pos/{YYYY-MM}/{YYYY-MM-DD}/)
   for (const t of state.transactions.filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(t.date);
     const hasTfPhoto = Boolean(t.transferPhoto && t.transferPhoto.startsWith('data:image'));
-    const tfFname = hasTfPhoto ? `${cleanFileName(t.id)}_POS_TRANSFER.jpg` : '-';
+    const tfFname = hasTfPhoto
+      ? `${dp.date}_${dp.time}_${cleanFileName(t.method)}_${cleanFileName(t.cashier)}_Rp${Math.round(t.total)}_${cleanFileName(t.id)}.jpg`
+      : '-';
     items.push({
       id: t.id,
       tanggal: t.date,
+      tanggalPendek: dp.date,
       sumber: t.cashier,
       kategori: 'pos',
-      ringkasan: `${t.method} ${formatRp(t.total)}${typeof t.transferNominal === 'number' ? ` · TF ${formatRp(t.transferNominal)}` : ''}`,
+      ringkasan: `${t.method} ${formatRp(t.total)}${typeof t.transferNominal === 'number' ? ` · ${t.method === 'QRIS' ? 'QRIS' : 'TF'} ${formatRp(t.transferNominal)}` : ''}${t.paymentRefCode ? ` · Ref ${t.paymentRefCode}` : ''}`,
       namaFile: tfFname,
       detail: {
         id: t.id,
         date: t.date,
+        dateText: formatDateTimeID(t.date),
         items: t.items,
         total: t.total,
         paid: t.paid,
@@ -945,11 +1645,17 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         method: t.method,
         cashier: t.cashier,
         ...(typeof t.transferNominal === 'number' ? { transferNominal: t.transferNominal } : {}),
+        ...(t.paymentRefCode ? { paymentRefCode: t.paymentRefCode } : {}),
+        ...(t.paymentChannel ? { paymentChannel: t.paymentChannel } : {}),
+        ...(t.paymentTimeText ? { paymentTimeText: t.paymentTimeText } : {}),
+        ...(t.paymentSender ? { paymentSender: t.paymentSender } : {}),
+        ...(t.paymentNote ? { paymentNote: t.paymentNote } : {}),
       },
       ...(hasTfPhoto && t.transferPhoto
         ? {
             media: {
               folder: 'pos',
+              subfolder: `${dp.month}/${dp.date}`,
               fileName: tfFname,
               mimeType: 'image/jpeg',
               base64: t.transferPhoto,
@@ -959,10 +1665,13 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 13. Mutasi Gudang
   for (const l of state.stockLogs.filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(l.date);
     items.push({
       id: l.id,
       tanggal: l.date,
+      tanggalPendek: dp.date,
       sumber: l.productName,
       kategori: 'gudang',
       ringkasan: `${l.type} (${l.qty >= 0 ? '+' : ''}${l.qty}) - ${l.note}`,
@@ -971,13 +1680,18 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 14. Open Shift (shift/{YYYY-MM}/{YYYY-MM-DD}_{Petugas}_Open/)
   if (state.activeShift && state.activeShift.syncStatus === 'pending') {
     const os = state.activeShift;
+    const dp = getWibParts(os.openedAt);
     const hasPhoto = Boolean(os.selfiePhoto && os.selfiePhoto.startsWith('data:image'));
-    const fname = hasPhoto ? `${cleanFileName(os.id)}_OPEN_SELFIE.jpg` : '-';
+    const fname = hasPhoto
+      ? `${dp.date}_${dp.time}_OPEN_SELFIE_${cleanFileName(os.openedBy)}_${cleanFileName(os.id)}.jpg`
+      : '-';
     items.push({
       id: os.id,
       tanggal: os.openedAt,
+      tanggalPendek: dp.date,
       sumber: os.openedBy,
       kategori: 'open_shift',
       ringkasan: `Open Shift · Modal Awal ${formatRp(os.modalAwal)}${os.catatanPenting || os.catatan ? ` · ${os.catatanPenting || os.catatan}` : ''}`,
@@ -999,6 +1713,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         ? {
             media: {
               folder: 'shift',
+              subfolder: `${dp.month}/${dp.date}_${cleanFileName(os.openedBy)}_Open`,
               fileName: fname,
               mimeType: 'image/jpeg',
               base64: os.selfiePhoto,
@@ -1008,7 +1723,10 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 15. Tutup Shift (shift/{YYYY-MM}/{YYYY-MM-DD}_{Petugas}_Close_{Role}/)
   for (const sh of state.shifts.filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(sh.date);
+    const shiftSub = `${dp.month}/${dp.date}_${cleanFileName(sh.cashier)}_Close_${cleanFileName(sh.role)}`;
     const baseDetail = {
       id: sh.id,
       date: sh.date,
@@ -1055,6 +1773,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
       items.push({
         id: sh.id,
         tanggal: sh.date,
+        tanggalPendek: dp.date,
         sumber: sh.cashier,
         kategori: 'shift',
         ringkasan: `Close Shift · Struk ${formatRp(sh.nilaiStrukCloseShift ?? 0)} · Selisih ${formatRp(sh.diff)}`,
@@ -1063,10 +1782,11 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
       });
     } else {
       for (const m of mediaList) {
-        const fname = `${cleanFileName(sh.id)}_${m.doc}.jpg`;
+        const fname = `${dp.date}_${m.doc}_${cleanFileName(sh.cashier)}_${cleanFileName(sh.id)}.jpg`;
         items.push({
           id: `${sh.id}_${m.doc}`,
           tanggal: sh.date,
+          tanggalPendek: dp.date,
           sumber: sh.cashier,
           kategori: 'shift',
           ringkasan: `Close Shift (${sh.cashier}) · ${m.label}`,
@@ -1074,6 +1794,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           detail: { ...baseDetail, doc: m.doc },
           media: {
             folder: 'shift',
+            subfolder: shiftSub,
             fileName: fname,
             mimeType: 'image/jpeg',
             base64: m.data,
@@ -1083,11 +1804,16 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     }
   }
 
+  // 16. Login Portal (login/{YYYY-MM}/{YYYY-MM-DD}/)
   for (const lg of state.loginLogs.filter((x) => x.syncStatus === 'pending')) {
-    const fname = lg.photo ? `${cleanFileName(lg.id)}_${cleanFileName(lg.name)}.jpg` : '-';
+    const dp = getWibParts(lg.timestampISO);
+    const fname = lg.photo
+      ? `${dp.date}_${dp.time}_${cleanFileName(lg.name)}_${cleanFileName(lg.position)}_${cleanFileName(lg.shift)}_${cleanFileName(lg.id)}.jpg`
+      : '-';
     items.push({
       id: lg.id,
       tanggal: lg.timestampISO || lg.timestampText,
+      tanggalPendek: dp.date,
       sumber: lg.name,
       kategori: 'login',
       ringkasan: `Login ${lg.position} · ${lg.shift} · ${lg.location}`,
@@ -1110,6 +1836,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         lg.photo && lg.photo.startsWith('data:image')
           ? {
               folder: 'login',
+              subfolder: `${dp.month}/${dp.date}`,
               fileName: fname,
               mimeType: 'image/jpeg',
               base64: lg.photo,
@@ -1118,10 +1845,13 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
     });
   }
 
+  // 17. Audit Logs
   for (const au of state.auditLogs.filter((x) => x.syncStatus === 'pending').slice(0, 500)) {
+    const dp = getWibParts(au.date);
     items.push({
       id: au.id,
       tanggal: au.date,
+      tanggalPendek: dp.date,
       sumber: au.userName || au.role,
       kategori: 'audit',
       ringkasan: `[${au.shiftLabel || 'Shift'}] ${au.action} - ${au.detail}`,
@@ -1156,21 +1886,6 @@ export async function pushCloudViaProxy(
   const textItems = pendingItems.filter((it) => !it.media?.base64);
   let syncedCount = 0;
 
-  // Send photo records one by one to stay safely below payload limits
-  for (const item of photoItems) {
-    const res = await fetch('/api/cloud/push', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ ...urlField, ...tokenField, payload: { items: [item] } }),
-    });
-    const json = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !json.ok) {
-      return { ok: false, error: json.error || `Gagal sinkron item ${item.id}.` };
-    }
-    syncedCount += 1;
-  }
-
-  // Send text records in batches of 15
   for (let i = 0; i < textItems.length; i += 15) {
     const batch = textItems.slice(i, i + 15);
     const res = await fetch('/api/cloud/push', {
@@ -1183,6 +1898,19 @@ export async function pushCloudViaProxy(
       return { ok: false, error: json.error || 'Gagal mengirim batch transaksi ke Cloud.' };
     }
     syncedCount += batch.length;
+  }
+
+  for (const item of photoItems) {
+    const res = await fetch('/api/cloud/push', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ...urlField, ...tokenField, payload: { items: [item] } }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error || `Gagal sinkron item ${item.id}.` };
+    }
+    syncedCount += 1;
   }
 
   if (pendingArchives.length > 0) {
@@ -1231,7 +1959,6 @@ function mergeByKey<T extends { id?: string; kode?: string; syncStatus?: string 
     const k = keyFn(row);
     if (!k) continue;
     const existing = map.get(k);
-    // Preserve un-synced local pending records so nothing is lost before upload
     if (existing && existing.syncStatus === 'pending') continue;
     map.set(k, existing ? { ...existing, ...row } : row);
   }
@@ -1267,6 +1994,89 @@ export async function pullCloudViaProxy(
 
   const d = json.data;
   const next: AppState = { ...currentState };
+
+  if (Array.isArray(d.Stok_Barang_Gudang) && d.Stok_Barang_Gudang.length > 0) {
+    const serverProds: Product[] = d.Stok_Barang_Gudang.map((r) => {
+      const det = parseDetailJson(r.Detail_JSON);
+      return {
+        id: String(det.id || r.ID || ''),
+        sku: String(det.sku || r.SKU || ''),
+        name: String(det.name || r.Nama_Barang || '-'),
+        category: ((det.category || r.Kategori) === 'Subsidi' ? 'Subsidi' : 'Reguler'),
+        buyPrice: safeNum(det.buyPrice ?? r.Harga_Beli_Rp, 0),
+        sellPrice: safeNum(det.sellPrice ?? r.Harga_Jual_Rp, 0),
+        stock: safeNum(det.stock ?? r.Stok_Tersedia, 0),
+        inTransit: safeNum(det.inTransit ?? r.In_Transit, 0),
+        minStock: safeNum(det.minStock ?? r.Min_Stok, 0),
+        unit: String(det.unit || r.Satuan || 'Pcs'),
+        batch: String(det.batch || r.Batch_Lot || '-'),
+        expDate: String(det.expDate || r.Exp_Date || '-'),
+        syncStatus: 'synced',
+      };
+    });
+    next.products = mergeByKey(currentState.products, serverProds, (x) => x.id);
+  }
+
+  if (Array.isArray(d.Simpan_Pinjam) && d.Simpan_Pinjam.length > 0) {
+    const cleanCell = (v: unknown) => String(v ?? '').replace(/^'/, '').trim();
+    const serverMembers: Member[] = d.Simpan_Pinjam.map((r) => {
+      const det = parseDetailJson(r.Detail_JSON);
+      const sav = (det.savings && typeof det.savings === 'object' ? det.savings : {}) as Record<string, unknown>;
+      return {
+        id: String(det.id || r.ID || ''),
+        name: String(det.name || r.Nama_Anggota || '-'),
+        nik: cleanCell(det.nik || r.NIK),
+        kk: cleanCell(det.kk || r.No_KK),
+        phone: cleanCell(det.phone || r.No_HP),
+        address: String(det.address || r.Alamat || '-'),
+        savings: {
+          pokok: safeNum(sav.pokok ?? r.Simpanan_Pokok_Rp, 0),
+          wajib: safeNum(sav.wajib ?? r.Simpanan_Wajib_Rp, 0),
+          sukarela: safeNum(sav.sukarela ?? r.Simpanan_Sukarela_Rp, 0),
+        },
+        syncStatus: 'synced',
+      };
+    });
+    next.members = mergeByKey(currentState.members, serverMembers, (x) => x.id);
+  }
+
+  if (Array.isArray(d.Pinjaman_Anggota) && d.Pinjaman_Anggota.length > 0) {
+    const serverLoans: Loan[] = d.Pinjaman_Anggota.map((r) => {
+      const det = parseDetailJson(r.Detail_JSON);
+      return {
+        id: String(det.id || r.ID || ''),
+        memberId: String(det.memberId || r.ID_Anggota || ''),
+        amount: safeNum(det.amount ?? r.Plafon_Pinjaman_Rp, 0),
+        paidAmount: safeNum(det.paidAmount ?? r.Sudah_Dibayar_Rp, 0),
+        tenor: safeNum(det.tenor ?? r.Tenor_Bulan, 1),
+        status: (det.status || r.Status) === 'Lunas' ? 'Lunas' : 'Aktif',
+        purpose: String(det.purpose || r.Keperluan || '-'),
+        createdAt: det.createdAt ? String(det.createdAt) : r.Tanggal ? String(r.Tanggal) : undefined,
+        syncStatus: 'synced',
+      };
+    });
+    next.loans = mergeByKey(currentState.loans, serverLoans, (x) => x.id);
+  }
+
+  if (Array.isArray(d.Buku_Kas) && d.Buku_Kas.length > 0) {
+    const serverCash: CashLog[] = d.Buku_Kas.map((r) => {
+      const det = parseDetailJson(r.Detail_JSON);
+      const bookRaw = String(det.book || r.Buku_Kas || 'retail');
+      const book: CashLog['book'] =
+        bookRaw === 'simpin' ? 'simpin' : bookRaw === 'subsidi' ? 'subsidi' : 'retail';
+      return {
+        id: String(det.id || r.ID || ''),
+        date: String(det.date || r.Waktu_WIB || r.Tanggal || new Date().toISOString()),
+        book,
+        type: (det.type || r.Arus) === 'Keluar' ? 'Keluar' : 'Masuk',
+        amount: safeNum(det.amount ?? r.Nominal_Rp, 0),
+        refId: String(det.refId || r.Ref_ID || '-'),
+        note: String(det.note || r.Keterangan || '-'),
+        syncStatus: 'synced',
+      };
+    });
+    next.cashLogs = mergeByKey(currentState.cashLogs, serverCash, (x) => x.id);
+  }
 
   if (Array.isArray(d.Absensi) && d.Absensi.length > 0) {
     const serverAtt: AttendanceRecord[] = d.Absensi.map((r) => {
@@ -1452,19 +2262,53 @@ export async function pullCloudViaProxy(
   if (Array.isArray(d.POS) && d.POS.length > 0) {
     const serverPos: Transaction[] = d.POS.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
-      const total = safeNum(det.total, 0);
+      const total = safeNum(det.total ?? r.Total_Belanja_Rp, 0);
       const driveUrl = r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : undefined;
       return {
         id: String(r.ID || det.id || ''),
-        date: String(det.date || r.Tanggal_Waktu || new Date().toISOString()),
+        date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || new Date().toISOString()),
         items: Array.isArray(det.items) ? (det.items as Transaction['items']) : [],
         total,
-        paid: safeNum(det.paid, total),
-        change: safeNum(det.change, 0),
-        method: (det.method as Transaction['method']) || 'Tunai',
-        cashier: String(det.cashier || r.Sumber || 'Kasir'),
+        paid: safeNum(det.paid ?? r.Nominal_Bayar_Rp, total),
+        change: safeNum(det.change ?? r.Kembalian_Rp, 0),
+        method: ((det.method || r.Metode_Bayar) as Transaction['method']) || 'Tunai',
+        cashier: String(det.cashier || r.Kasir || r.Sumber || 'Kasir'),
         transferNominal:
-          det.transferNominal !== undefined ? safeNum(det.transferNominal, 0) : undefined,
+          det.transferNominal !== undefined
+            ? safeNum(det.transferNominal, 0)
+            : r.Nominal_Transfer_Rp !== undefined
+              ? safeNum(r.Nominal_Transfer_Rp, 0)
+              : undefined,
+        paymentRefCode:
+          typeof det.paymentRefCode === 'string' && det.paymentRefCode.trim()
+            ? det.paymentRefCode.trim()
+            : r.Kode_Transaksi_Bukti && r.Kode_Transaksi_Bukti !== '-'
+              ? String(r.Kode_Transaksi_Bukti)
+              : undefined,
+        paymentChannel:
+          typeof det.paymentChannel === 'string' && det.paymentChannel.trim()
+            ? det.paymentChannel.trim()
+            : r.Bank_Aplikasi && r.Bank_Aplikasi !== '-'
+              ? String(r.Bank_Aplikasi)
+              : undefined,
+        paymentTimeText:
+          typeof det.paymentTimeText === 'string' && det.paymentTimeText.trim()
+            ? det.paymentTimeText.trim()
+            : r.Waktu_Bukti && r.Waktu_Bukti !== '-'
+              ? String(r.Waktu_Bukti)
+              : undefined,
+        paymentSender:
+          typeof det.paymentSender === 'string' && det.paymentSender.trim()
+            ? det.paymentSender.trim()
+            : r.Pengirim_Bukti && r.Pengirim_Bukti !== '-'
+              ? String(r.Pengirim_Bukti)
+              : undefined,
+        paymentNote:
+          typeof det.paymentNote === 'string' && det.paymentNote.trim()
+            ? det.paymentNote.trim()
+            : r.Catatan_Bukti && r.Catatan_Bukti !== '-'
+              ? String(r.Catatan_Bukti)
+              : undefined,
         transferDriveUrl: driveUrl,
         syncStatus: 'synced',
       };
@@ -1473,6 +2317,23 @@ export async function pullCloudViaProxy(
   }
 
   if (Array.isArray(d.Subsidi) && d.Subsidi.length > 0) {
+    const cleanSubCell = (v: unknown): string => {
+      const s = String(v ?? '').replace(/^'/, '').trim();
+      return s === '-' ? '' : s;
+    };
+    const masterDocByNik = new Map<string, { ktpDriveUrl?: string; kkDriveUrl?: string; kk?: string }>();
+    if (Array.isArray(d.Master_Penerima_Subsidi)) {
+      for (const m of d.Master_Penerima_Subsidi) {
+        const mNik = cleanSubCell(m.NIK).replace(/\D/g, '');
+        if (!mNik) continue;
+        masterDocByNik.set(mNik, {
+          ktpDriveUrl: cleanSubCell(m.Link_Foto_KTP) || undefined,
+          kkDriveUrl: cleanSubCell(m.Link_Foto_KK) || undefined,
+          kk: cleanSubCell(m.No_KK).replace(/\D/g, '') || undefined,
+        });
+      }
+    }
+
     const grouped = new Map<string, SubsidyRecord>();
     for (const r of d.Subsidi) {
       const det = parseDetailJson(r.Detail_JSON);
@@ -1481,23 +2342,41 @@ export async function pullCloudViaProxy(
       const existing = grouped.get(rawId);
       const link = r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : '';
       const doc = String(det.doc || '');
+      const colKtp = cleanSubCell(r.Link_Foto_KTP || det.ktpDriveUrl);
+      const colKk = cleanSubCell(r.Link_Foto_KK || det.kkDriveUrl);
+      const parsedNik = cleanSubCell(r.NIK || det.nik) || existing?.nik || '-';
+      const cleanNikDigits = parsedNik.replace(/\D/g, '');
+      const masterDoc = cleanNikDigits ? masterDocByNik.get(cleanNikDigits) : undefined;
+      const parsedKk = cleanSubCell(r.No_KK || det.kk) || masterDoc?.kk || existing?.kk || '-';
+
       grouped.set(rawId, {
         id: rawId,
-        date: String(det.date || r.Tanggal_Waktu || existing?.date || new Date().toISOString()),
-        monthKey: String(det.monthKey || String(r.Tanggal_Waktu || '').slice(0, 7)),
-        nik: String(det.nik || existing?.nik || '-'),
-        kk: String(det.kk || existing?.kk || '-'),
-        name: String(det.name || r.Sumber || existing?.name || '-'),
-        address: String(det.address || existing?.address || 'Desa Gintangan'),
-        itemId: String(det.itemId || existing?.itemId || 'P002'),
-        itemName: String(det.itemName || existing?.itemName || r.Ringkasan || 'Subsidi'),
-        qty: safeNum(det.qty, existing?.qty || 1),
-        total: safeNum(det.total, existing?.total || 0),
+        date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || existing?.date || new Date().toISOString()),
+        monthKey: String(
+          det.monthKey || r.Bulan || String(r.Tanggal_Waktu || r.Tanggal || '').slice(0, 7)
+        ),
+        nik: parsedNik,
+        kk: parsedKk,
+        name: cleanSubCell(r.Nama_Penerima || det.name || r.Sumber) || existing?.name || '-',
+        address: cleanSubCell(r.Alamat || det.address) || existing?.address || 'Desa Gintangan',
+        itemId: cleanSubCell(r.Kode_Barang || det.itemId) || existing?.itemId || 'P002',
+        itemName:
+          cleanSubCell(r.Nama_Barang || det.itemName) || existing?.itemName || cleanSubCell(r.Ringkasan) || 'Subsidi',
+        qty: safeNum(r.Qty ?? det.qty, existing?.qty || 1),
+        total: safeNum(r.Total_Rp ?? det.total, existing?.total || 0),
         ktpPhoto: existing?.ktpPhoto || '',
         kkPhoto: existing?.kkPhoto || '',
-        ktpDriveUrl: doc === 'KTP' && link ? link : existing?.ktpDriveUrl,
-        kkDriveUrl: doc === 'KK' && link ? link : existing?.kkDriveUrl,
-        verifiedBy: String(det.verifiedBy || existing?.verifiedBy || 'cloud'),
+        ktpDriveUrl:
+          colKtp ||
+          (doc === 'KTP' && link ? link : undefined) ||
+          masterDoc?.ktpDriveUrl ||
+          existing?.ktpDriveUrl,
+        kkDriveUrl:
+          colKk ||
+          (doc === 'KK' && link ? link : undefined) ||
+          masterDoc?.kkDriveUrl ||
+          existing?.kkDriveUrl,
+        verifiedBy: cleanSubCell(r.Petugas_Verifikasi || det.verifiedBy) || existing?.verifiedBy || 'cloud',
         syncStatus: 'synced',
       });
     }
@@ -1511,7 +2390,7 @@ export async function pullCloudViaProxy(
   if (Array.isArray(d.Sarpras) && d.Sarpras.length > 0) {
     const serverSrp: SarprasItem[] = d.Sarpras.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
-      const kondisiRaw = String(det.kondisi || 'Baik');
+      const kondisiRaw = String(det.kondisi || r.Kondisi || 'Baik');
       const kondisi: SarprasItem['kondisi'] =
         kondisiRaw === 'Rusak'
           ? 'Rusak'
@@ -1520,18 +2399,18 @@ export async function pullCloudViaProxy(
             : 'Baik';
       return {
         id: String(det.id || r.ID || ''),
-        kode: String(det.kode || r.ID || ''),
-        nama: String(det.nama || r.Ringkasan || '-'),
-        kategori: String(det.kategori || 'Umum'),
-        jumlah: Math.max(1, safeNum(det.jumlah, 1)),
-        lokasi: String(det.lokasi || r.Sumber || '-'),
+        kode: String(det.kode || r.Kode || r.ID || ''),
+        nama: String(det.nama || r.Nama_Aset || r.Ringkasan || '-'),
+        kategori: String(det.kategori || r.Kategori || 'Umum'),
+        jumlah: Math.max(1, safeNum(det.jumlah ?? r.Jumlah, 1)),
+        lokasi: String(det.lokasi || r.Lokasi || r.Sumber || '-'),
         kondisi,
-        tglCekTerakhir: String(det.tglCekTerakhir || r.Tanggal_Waktu || '-'),
-        catatan: String(det.catatan || ''),
+        tglCekTerakhir: String(det.tglCekTerakhir || r.Tgl_Cek_Terakhir || r.Tanggal_Waktu || '-'),
+        catatan: String(det.catatan || r.Catatan || ''),
         foto: '',
         lat: typeof det.lat === 'number' ? det.lat : null,
         lng: typeof det.lng === 'number' ? det.lng : null,
-        alamat: det.alamat ? String(det.alamat) : undefined,
+        alamat: det.alamat ? String(det.alamat) : r.Alamat && r.Alamat !== '-' ? String(r.Alamat) : undefined,
         lastPhotoTimestamp: det.lastPhotoTimestamp ? String(det.lastPhotoTimestamp) : undefined,
         driveUrl: r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : undefined,
         syncStatus: 'synced',
@@ -1540,29 +2419,47 @@ export async function pullCloudViaProxy(
     next.sarpras = mergeByKey(currentState.sarpras, serverSrp, (x) => x.kode || x.id);
   }
 
-  if (Array.isArray(d.Kendaraan) && d.Kendaraan.length > 0) {
+  const rawVehicleRows = [
+    ...(Array.isArray(d.Armada_Kendaraan) ? d.Armada_Kendaraan : []),
+    ...(Array.isArray(d.Kendaraan) ? d.Kendaraan : []),
+  ];
+  if (rawVehicleRows.length > 0) {
     const serverVehicles: VehicleItem[] = [];
     const serverVehicleLogs: VehicleLog[] = [];
-    for (const r of d.Kendaraan) {
+    for (const r of rawVehicleRows) {
       const det = parseDetailJson(r.Detail_JSON);
-      const driveUrl = r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : undefined;
-      if (det.recordKind === 'vehicle' || det.nopol && det.jenis) {
+      const driveUrl =
+        r.Link_Foto_Unit && r.Link_Foto_Unit !== '-'
+          ? String(r.Link_Foto_Unit)
+          : r.Link_Media && r.Link_Media !== '-'
+            ? String(r.Link_Media)
+            : undefined;
+      if (det.recordKind === 'vehicle' || (det.nopol && det.jenis) || r.No_Polisi && r.Jenis) {
         serverVehicles.push({
           id: String(det.id || r.ID || ''),
-          kode: String(det.kode || r.ID || ''),
-          nama: String(det.nama || r.Ringkasan || '-'),
-          nopol: String(det.nopol || '-'),
-          jenis: (det.jenis as VehicleItem['jenis']) || 'Mobil Box / Pick Up',
-          driverUtama: String(det.driverUtama || r.Sumber || '-'),
-          odometerKm: Math.max(0, safeNum(det.odometerKm, 0)),
+          kode: String(det.kode || r.Kode || r.ID || ''),
+          nama: String(det.nama || r.Nama_Kendaraan || r.Ringkasan || '-'),
+          nopol: String(det.nopol || r.No_Polisi || '-'),
+          jenis: ((det.jenis || r.Jenis) as VehicleItem['jenis']) || 'Mobil Box / Pick Up',
+          driverUtama: String(det.driverUtama || r.Driver_Utama || r.Sumber || '-'),
+          odometerKm: Math.max(0, safeNum(det.odometerKm ?? r.Odometer_KM, 0)),
           kapasitasTangkiLiter:
-            det.kapasitasTangkiLiter !== undefined ? safeNum(det.kapasitasTangkiLiter, 0) : undefined,
-          status: (det.status as VehicleItem['status']) || 'Siap Operasional',
+            det.kapasitasTangkiLiter !== undefined
+              ? safeNum(det.kapasitasTangkiLiter, 0)
+              : r.Tangki_Liter !== undefined
+                ? safeNum(r.Tangki_Liter, 0)
+                : undefined,
+          status: ((det.status || r.Status) as VehicleItem['status']) || 'Siap Operasional',
           servisBerikutnyaKm:
             det.servisBerikutnyaKm !== undefined ? safeNum(det.servisBerikutnyaKm, 0) : undefined,
           servisBerikutnyaTgl: det.servisBerikutnyaTgl ? String(det.servisBerikutnyaTgl) : undefined,
+          lastServiceDate: det.lastServiceDate ? String(det.lastServiceDate) : undefined,
+          lastServiceKm:
+            det.lastServiceKm !== undefined ? safeNum(det.lastServiceKm, 0) : undefined,
+          lastCheckDate: det.lastCheckDate ? String(det.lastCheckDate) : undefined,
+          lastCheckResult: det.lastCheckResult as VehicleItem['lastCheckResult'],
           masaStnk: det.masaStnk ? String(det.masaStnk) : undefined,
-          catatan: String(det.catatan || ''),
+          catatan: String(det.catatan || r.Catatan || ''),
           foto: '',
           driveUrl,
           syncStatus: 'synced',
@@ -1571,17 +2468,17 @@ export async function pullCloudViaProxy(
         serverVehicleLogs.push({
           id: String(det.id || r.ID || ''),
           vehicleId: String(det.vehicleId || ''),
-          vehicleName: String(det.vehicleName || '-'),
-          nopol: String(det.nopol || '-'),
-          date: String(det.date || r.Tanggal_Waktu || new Date().toISOString()),
-          type: (det.type as VehicleLog['type']) || 'BBM',
-          driverName: String(det.driverName || r.Sumber || '-'),
-          odometerKm: Math.max(0, safeNum(det.odometerKm, 0)),
+          vehicleName: String(det.vehicleName || r.Nama_Kendaraan || '-'),
+          nopol: String(det.nopol || r.No_Polisi || '-'),
+          date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || new Date().toISOString()),
+          type: ((det.type || r.Jenis_Log) as VehicleLog['type']) || 'BBM',
+          driverName: String(det.driverName || r.Driver_Petugas || r.Sumber || '-'),
+          odometerKm: Math.max(0, safeNum(det.odometerKm ?? r.Odometer_KM, 0)),
           prevOdometerKm:
             det.prevOdometerKm !== undefined ? safeNum(det.prevOdometerKm, 0) : undefined,
-          fuelType: det.fuelType as VehicleLog['fuelType'],
+          fuelType: (det.fuelType || (r.Jenis_BBM && r.Jenis_BBM !== '-' ? r.Jenis_BBM : undefined)) as VehicleLog['fuelType'],
           liters: det.liters !== undefined ? safeNum(det.liters, 0) : undefined,
-          cost: Math.max(0, safeNum(det.cost, 0)),
+          cost: Math.max(0, safeNum(det.cost ?? r.Biaya_Rp, 0)),
           efficiencyKmPerLiter:
             det.efficiencyKmPerLiter !== undefined
               ? safeNum(det.efficiencyKmPerLiter, 0)
@@ -1591,8 +2488,16 @@ export async function pullCloudViaProxy(
           nextServiceKm:
             det.nextServiceKm !== undefined ? safeNum(det.nextServiceKm, 0) : undefined,
           nextServiceDate: det.nextServiceDate ? String(det.nextServiceDate) : undefined,
+          checkResult: det.checkResult as VehicleLog['checkResult'],
+          checklistItems: Array.isArray(det.checklistItems)
+            ? (det.checklistItems as VehicleLog['checklistItems'])
+            : undefined,
+          engineCheck:
+            det.engineCheck && typeof det.engineCheck === 'object'
+              ? (det.engineCheck as VehicleLog['engineCheck'])
+              : undefined,
           rute: det.rute ? String(det.rute) : undefined,
-          note: String(det.note || ''),
+          note: String(det.note || r.Catatan || ''),
           photo: '',
           lat: typeof det.lat === 'number' ? det.lat : null,
           lng: typeof det.lng === 'number' ? det.lng : null,
@@ -1619,55 +2524,77 @@ export async function pullCloudViaProxy(
       const existing = groupedShifts.get(rawId);
       const link = r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : '';
       const doc = String(det.doc || '');
-      const roleRaw = String(det.role || existing?.role || 'kasir');
+      const cleanUrl = (u: unknown) => {
+        const s = String(u ?? '').trim();
+        return s && s !== '-' ? s : undefined;
+      };
+      const roleRaw = String(det.role || r.Peran || existing?.role || 'kasir');
       const roleVal: ShiftRecord['role'] =
         roleRaw === 'admin' ? 'admin' : roleRaw === 'pengawas' ? 'pengawas' : 'kasir';
       groupedShifts.set(rawId, {
         id: rawId,
-        date: String(det.date || r.Tanggal_Waktu || existing?.date || new Date().toISOString()),
-        periodStart: String(det.periodStart || existing?.periodStart || r.Tanggal_Waktu || ''),
-        periodEnd: String(det.periodEnd || existing?.periodEnd || r.Tanggal_Waktu || ''),
+        date: String(det.date || r.Waktu_Selesai || r.Tanggal_Waktu || existing?.date || new Date().toISOString()),
+        periodStart: String(det.periodStart || r.Waktu_Mulai || existing?.periodStart || ''),
+        periodEnd: String(det.periodEnd || r.Waktu_Selesai || existing?.periodEnd || ''),
         role: roleVal,
-        cashier: String(det.cashier || r.Sumber || existing?.cashier || '-'),
+        cashier: String(det.cashier || r.Petugas || r.Sumber || existing?.cashier || '-'),
         openShiftId: det.openShiftId ? String(det.openShiftId) : existing?.openShiftId,
-        modalAwal: det.modalAwal !== undefined ? safeNum(det.modalAwal, 0) : existing?.modalAwal,
-        txCount: safeNum(det.txCount, existing?.txCount || 0),
-        tunai: safeNum(det.tunai, existing?.tunai || 0),
-        nonTunai: safeNum(det.nonTunai, existing?.nonTunai || 0),
-        fisik: safeNum(det.fisik, existing?.fisik || 0),
-        diff: safeNum(det.diff, existing?.diff || 0),
-        alasan: String(det.alasan || existing?.alasan || '-'),
+        modalAwal: det.modalAwal !== undefined ? safeNum(det.modalAwal, 0) : r.Modal_Awal_Rp !== undefined ? safeNum(r.Modal_Awal_Rp, 0) : existing?.modalAwal,
+        txCount: safeNum(det.txCount ?? r.Jumlah_Transaksi, existing?.txCount || 0),
+        tunai: safeNum(det.tunai ?? r.Tunai_Sistem_Rp, existing?.tunai || 0),
+        nonTunai: safeNum(det.nonTunai ?? r.Non_Tunai_Rp, existing?.nonTunai || 0),
+        fisik: safeNum(det.fisik ?? r.Kas_Fisik_Rp, existing?.fisik || 0),
+        diff: safeNum(det.diff ?? r.Selisih_Kas_Rp, existing?.diff || 0),
+        alasan: String(det.alasan || r.Alasan_Selisih || existing?.alasan || '-'),
         catatanPenting:
-          det.catatanPenting !== undefined ? String(det.catatanPenting) : existing?.catatanPenting,
+          det.catatanPenting !== undefined
+            ? String(det.catatanPenting)
+            : r.Catatan_Penting && r.Catatan_Penting !== '-'
+              ? String(r.Catatan_Penting)
+              : existing?.catatanPenting,
         nilaiStrukCloseShift:
           det.nilaiStrukCloseShift !== undefined
             ? safeNum(det.nilaiStrukCloseShift, 0)
-            : existing?.nilaiStrukCloseShift,
+            : r.Nilai_Struk_Rp !== undefined
+              ? safeNum(r.Nilai_Struk_Rp, 0)
+              : existing?.nilaiStrukCloseShift,
         totalKasStruk:
           det.totalKasStruk !== undefined
             ? safeNum(det.totalKasStruk, 0)
-            : existing?.totalKasStruk,
+            : r.Kas_Struk_Rp !== undefined
+              ? safeNum(r.Kas_Struk_Rp, 0)
+              : existing?.totalKasStruk,
         totalQrisStruk:
           det.totalQrisStruk !== undefined
             ? safeNum(det.totalQrisStruk, 0)
-            : existing?.totalQrisStruk,
+            : r.QRIS_Struk_Rp !== undefined
+              ? safeNum(r.QRIS_Struk_Rp, 0)
+              : existing?.totalQrisStruk,
         totalOmsetStruk:
           det.totalOmsetStruk !== undefined
             ? safeNum(det.totalOmsetStruk, 0)
-            : existing?.totalOmsetStruk,
-        sisaTokenListrik: det.sisaTokenListrik ? String(det.sisaTokenListrik) : existing?.sisaTokenListrik,
+            : r.Omset_Struk_Rp !== undefined
+              ? safeNum(r.Omset_Struk_Rp, 0)
+              : existing?.totalOmsetStruk,
+        sisaTokenListrik: det.sisaTokenListrik
+          ? String(det.sisaTokenListrik)
+          : r.Sisa_Token_kWh && r.Sisa_Token_kWh !== '-'
+            ? String(r.Sisa_Token_kWh)
+            : existing?.sisaTokenListrik,
         nominalTransfer:
           det.nominalTransfer !== undefined
             ? safeNum(det.nominalTransfer, 0)
-            : existing?.nominalTransfer,
+            : r.Nominal_Transfer_Rp !== undefined
+              ? safeNum(r.Nominal_Transfer_Rp, 0)
+              : existing?.nominalTransfer,
         googleFormUrl: det.googleFormUrl ? String(det.googleFormUrl) : existing?.googleFormUrl,
         activityCount:
           det.activityCount !== undefined ? safeNum(det.activityCount, 0) : existing?.activityCount,
-        closeSelfieDriveUrl: doc === 'SELFIE' && link ? link : existing?.closeSelfieDriveUrl,
-        strukDriveUrl: doc === 'STRUK' && link ? link : existing?.strukDriveUrl,
-        tokenDriveUrl: doc === 'TOKEN' && link ? link : existing?.tokenDriveUrl,
-        cctvDriveUrl: doc === 'CCTV' && link ? link : existing?.cctvDriveUrl,
-        transferDriveUrl: doc === 'TRANSFER' && link ? link : existing?.transferDriveUrl,
+        closeSelfieDriveUrl: cleanUrl(r.Link_Selfie) || (doc === 'SELFIE' && link ? link : undefined) || existing?.closeSelfieDriveUrl,
+        strukDriveUrl: cleanUrl(r.Link_Struk) || (doc === 'STRUK' && link ? link : undefined) || existing?.strukDriveUrl,
+        tokenDriveUrl: cleanUrl(r.Link_Token) || (doc === 'TOKEN' && link ? link : undefined) || existing?.tokenDriveUrl,
+        cctvDriveUrl: cleanUrl(r.Link_CCTV) || (doc === 'CCTV' && link ? link : undefined) || existing?.cctvDriveUrl,
+        transferDriveUrl: cleanUrl(r.Link_Transfer) || (doc === 'TRANSFER' && link ? link : undefined) || existing?.transferDriveUrl,
         syncStatus: 'synced',
       });
     }
@@ -1709,15 +2636,15 @@ export async function pullCloudViaProxy(
       const det = parseDetailJson(r.Detail_JSON);
       return {
         id: String(det.id || r.ID || ''),
-        name: String(det.name || r.Sumber || '-'),
-        position: String(det.position || '-'),
-        shift: String(det.shift || '-'),
-        timestampISO: String(det.timestampISO || r.Tanggal_Waktu || ''),
-        timestampText: String(det.timestampText || r.Tanggal_Waktu || '-'),
+        name: String(det.name || r.Nama || r.Sumber || '-'),
+        position: String(det.position || r.Posisi || '-'),
+        shift: String(det.shift || r.Shift || '-'),
+        timestampISO: String(det.timestampISO || r.Waktu_WIB || r.Tanggal_Waktu || ''),
+        timestampText: String(det.timestampText || r.Waktu_WIB || r.Tanggal_Waktu || '-'),
         dateText: String(det.dateText || ''),
         timeText: String(det.timeText || ''),
-        location: String(det.location || '-'),
-        alamat: String(det.alamat || ''),
+        location: String(det.location || r.Lokasi || '-'),
+        alamat: String(det.alamat || (r.Alamat_Lengkap && r.Alamat_Lengkap !== '-' ? r.Alamat_Lengkap : '')),
         lat: typeof det.lat === 'number' ? det.lat : null,
         lng: typeof det.lng === 'number' ? det.lng : null,
         photo: '',
@@ -1749,15 +2676,15 @@ export async function pullCloudViaProxy(
       const det = parseDetailJson(r.Detail_JSON);
       return {
         id: String(det.id || r.ID || ''),
-        date: String(det.date || r.Tanggal_Waktu || ''),
+        date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || ''),
         shiftId: det.shiftId ? String(det.shiftId) : undefined,
         shiftLabel: det.shiftLabel ? String(det.shiftLabel) : undefined,
         loginId: det.loginId ? String(det.loginId) : undefined,
         userName: det.userName ? String(det.userName) : undefined,
         userPosition: det.userPosition ? String(det.userPosition) : undefined,
-        role: String(det.role || r.Sumber || 'kasir'),
-        action: String(det.action || r.Ringkasan || '-'),
-        refId: String(det.refId || '-'),
+        role: String(det.role || r.Peran || r.Sumber || 'kasir'),
+        action: String(det.action || r.Aksi || r.Ringkasan || '-'),
+        refId: String(det.refId || r.Ref_ID || '-'),
         detail: String(det.detail || ''),
         syncStatus: 'synced',
       };
@@ -1793,8 +2720,6 @@ export async function pullCloudViaProxy(
     next.reportArchives = mergeByKey(currentState.reportArchives, serverArs, (x) => x.id);
   }
 
-  // Note: Never overwrite cashBooks.retail/subsidi opening balance on pull!
-  // We keep local cashBooks accurate to opening balances + logged cash flows.
   return {
     ok: true,
     nextState: next,

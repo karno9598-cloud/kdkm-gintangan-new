@@ -86,6 +86,11 @@ export interface Transaction {
   transferNominal?: number;
   transferPhoto?: string;
   transferDriveUrl?: string;
+  paymentRefCode?: string;
+  paymentChannel?: string;
+  paymentTimeText?: string;
+  paymentSender?: string;
+  paymentNote?: string;
   syncStatus: SyncStatus;
 }
 
@@ -262,6 +267,27 @@ export interface SarprasItem {
   syncStatus: SyncStatus;
 }
 
+export type VehicleChecklistStatus = 'Baik' | 'Perhatian' | 'Rusak';
+
+export interface VehicleChecklistItem {
+  id: string;
+  category: string;
+  label: string;
+  status: VehicleChecklistStatus;
+  note?: string;
+}
+
+export interface VehicleEngineCheck {
+  engineStarted: boolean;
+  warmUpSeconds?: number;
+  starterCondition: 'Normal' | 'Agak Berat' | 'Bermasalah';
+  idleSound: 'Halus & Stabil' | 'Bergetar / Kasar' | 'Bunyi Tidak Wajar';
+  dashboardWarning: 'Normal (Semua Mati)' | 'Ada Indikator Menyala';
+  exhaustSmoke: 'Normal / Bening' | 'Putih Tebal' | 'Hitam Pekat';
+  underbodyLeak: 'Tidak Ada' | 'Ada Rembesan';
+  acCooling?: 'Normal' | 'Kurang Dingin' | 'Tidak Ada AC';
+}
+
 export interface VehicleItem {
   id: string;
   kode: string;
@@ -274,6 +300,10 @@ export interface VehicleItem {
   status: 'Siap Operasional' | 'Dalam Perjalanan' | 'Servis / Perawatan' | 'Rusak';
   servisBerikutnyaKm?: number;
   servisBerikutnyaTgl?: string;
+  lastServiceDate?: string;
+  lastServiceKm?: number;
+  lastCheckDate?: string;
+  lastCheckResult?: 'Layak Jalan' | 'Layak dengan Catatan' | 'Tidak Layak / Perlu Servis';
   masaStnk?: string;
   catatan: string;
   foto: string;
@@ -287,7 +317,7 @@ export interface VehicleLog {
   vehicleName: string;
   nopol: string;
   date: string;
-  type: 'BBM' | 'Perawatan' | 'Operasional';
+  type: 'BBM' | 'Perawatan' | 'Cek Kendaraan' | 'Operasional';
   driverName: string;
   odometerKm: number;
   prevOdometerKm?: number;
@@ -299,6 +329,9 @@ export interface VehicleLog {
   workshop?: string;
   nextServiceKm?: number;
   nextServiceDate?: string;
+  checkResult?: 'Layak Jalan' | 'Layak dengan Catatan' | 'Tidak Layak / Perlu Servis';
+  checklistItems?: VehicleChecklistItem[];
+  engineCheck?: VehicleEngineCheck;
   rute?: string;
   note: string;
   photo: string;
@@ -323,6 +356,8 @@ export interface GoodsReceiptItem {
   productName: string;
   qty: number;
   unit: string;
+  unitPrice?: number;
+  subtotal?: number;
   quality: GoodsReceiptQuality;
   batch?: string;
   expDate?: string;
@@ -355,6 +390,7 @@ export interface GoodsReceipt {
   lat: number | null;
   lng: number | null;
   items: GoodsReceiptItem[];
+  totalAmount?: number;
   overallQuality: GoodsReceiptQuality;
   handoverPhotos: GoodsReceiptPhoto[];
   documentPhotos: GoodsReceiptPhoto[];
@@ -388,6 +424,10 @@ export interface ShiftSettings {
   transferApnFormUrl?: string;
   gudangSoFormUrl?: string;
   gudangPoFormUrl?: string;
+  waManagerName?: string;
+  waCcTags?: string;
+  waBranchLabel?: string;
+  waBranchSlug?: string;
 }
 
 export interface LoginLog {
@@ -492,6 +532,59 @@ export interface ReportDetailRow {
   status: string;
 }
 
+export interface ReportAiFinding {
+  judul: string;
+  kategori: string;
+  tingkat: 'Baik' | 'Perlu Perhatian' | 'Kritis';
+  detail: string;
+}
+
+export interface ReportAiDomainAnalysis {
+  bidang: string;
+  status: 'Baik' | 'Waspada' | 'Kritis';
+  ringkasan: string;
+  poinKunci: string[];
+}
+
+export interface ReportAiSolution {
+  prioritas: 'Tinggi' | 'Sedang' | 'Rendah';
+  masalah: string;
+  solusi: string;
+  targetWaktu: string;
+  dampak: string;
+}
+
+export interface ReportAiAnalysis {
+  ringkasanEksekutif: string;
+  skorKesehatan: number;
+  labelKesehatan: string;
+  temuanUtama: ReportAiFinding[];
+  analisisPerBidang: ReportAiDomainAnalysis[];
+  solusiRekomendasi: ReportAiSolution[];
+  rencanaTindakLanjut: string[];
+  generatedAt: string;
+  model: string;
+}
+
+export interface ReportExportPeriodRecord {
+  period: 'mingguan' | 'bulanan' | 'tahunan';
+  label: string;
+  mode: 'manual' | 'auto';
+  exportedAt: string;
+  by: string;
+  hasAi: boolean;
+  formats: string[];
+}
+
+export interface ReportExportStatus {
+  autoExportEnabled: {
+    mingguan: boolean;
+    bulanan: boolean;
+    tahunan: boolean;
+  };
+  exportedPeriods: Record<string, ReportExportPeriodRecord>;
+}
+
 export interface ReportArchive {
   id: string;
   periode: 'mingguan' | 'bulanan' | 'tahunan';
@@ -499,6 +592,9 @@ export interface ReportArchive {
   rentangTanggal: string;
   kpi: ReportKPI;
   details: ReportDetailRow[];
+  aiAnalysis?: ReportAiAnalysis;
+  exportMode?: 'manual' | 'auto';
+  autoSummary?: string;
   waktuDibuat: string;
   dibuatOleh: string;
   syncStatus: SyncStatus;
