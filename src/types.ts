@@ -415,6 +415,7 @@ export interface ActiveShift {
   lng?: number | null;
   alamat?: string;
   photoTimestamp?: string;
+  shiftName?: string;
   role: Role;
   syncStatus: SyncStatus;
 }
@@ -457,6 +458,8 @@ export interface ShiftRecord {
   role: Role;
   cashier: string;
   openShiftId?: string;
+  closeType?: 'full' | 'handover';
+  shiftName?: string;
   modalAwal?: number;
   txCount: number;
   tunai: number;

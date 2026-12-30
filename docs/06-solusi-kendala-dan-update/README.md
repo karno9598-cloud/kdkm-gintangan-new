@@ -19,7 +19,12 @@
 
 ## B. Riwayat Pembaruan Terbaru
 
-### Terbaru · Pengelompokan Dokumentasi per Bidang di GitHub
+### Terbaru · Pemisahan Serah Terima Shift Pagi (Manual) & Close Shift 17:00 WIB
+- **Close Shift lengkap (dengan upload foto & berbagi 4 foto WA terpisah)** kini **khusus** untuk shift yang pulang jam **17:00 WIB** (`Shift Siang`, `Shift Siang 8J`, `Shift Full`).
+- **Shift Pagi** (`Shift Pagi`, `Shift Pagi 8J`) kini menggunakan **Serah Terima Shift Pagi (Manual · Tanpa Upload Foto)**: cukup mengisi uang fisik terakhir di laci, data transaksi tunai, QRIS, transfer bank, dan catatan untuk shift berikutnya di hari yang sama.
+- Data serah terima Shift Pagi otomatis tersinkron ke **Dashboard (Ringkasan Serah Terima Shift)**, **bagian atas formulir Close Shift Shift Siang**, dan **Riwayat Close Shift** tanpa memicu popup 4 foto WA maupun laporan foto Telegram.
+
+### Pengelompokan Dokumentasi per Bidang di GitHub
 - Seluruh benefit, aturan, hak akses, SOP langkah demi langkah, dan solusi kendala dirapikan ke folder **`docs/`** bernomor **`01`–`06`** sesuai bidang aplikasi & operasional.
 
 ### Akses Penuh Shift untuk Driver

@@ -111,6 +111,22 @@ export const MIN_NON_MANAGER_PER_SHIFT = 2;
 export const MAX_WEEKLY_HOURS_TARGET = 40;
 export const LATE_TOLERANCE_MINUTES = 60;
 
+/** Full Close Shift (with photo uploads & docs) only applies to shifts ending at 17:00 WIB (Shift Siang / Siang 8J / Shift Full). */
+export function isFullCloseShiftSchedule(shiftName?: string | null): boolean {
+  const raw = (shiftName || '').trim();
+  if (!raw) return true;
+  const lower = raw.toLowerCase();
+  if (lower.includes('siang') || lower.includes('full')) return true;
+  if (lower.includes('pagi')) return false;
+  const matched = SHIFT_TIME_RULES[raw as ScheduleShiftName];
+  if (matched) return matched.checkOutHour >= 17;
+  return true;
+}
+
+export function getCloseShiftModeForShift(shiftName?: string | null): 'full' | 'handover' {
+  return isFullCloseShiftSchedule(shiftName) ? 'full' : 'handover';
+}
+
 export const TEAM_ROLE_QUOTA_TARGET = {
   Kasir: 1,
   'Assistant Manager': 2,

@@ -63,10 +63,25 @@ Bidang ini mengatur **login portal, absensi harian, edit lokasi watermark GPS, k
 2. Jika shift sebelumnya masih terbuka, sistem melarang penimpaan shift secara tidak sengaja (tutup shift lama dulu atau hubungi Admin).
 3. Isi **Modal Awal Kas Laci (Rp)**, **Catatan Penting Open Shift**, dan ambil foto GPS watermark.
 
-### Close Shift & Berbagi 4 Foto WA Terpisah
+### Serah Terima Shift Pagi *(Manual · Tanpa Upload Foto)*
+> Berlaku untuk **Shift Pagi** (`07:00–12:00`) dan **Shift Pagi 8J** (`07:00–15:00`) yang selesai sebelum jam 17:00 WIB.
+
+1. Sebelum pulang, buka menu **`Close Shift`** — aplikasi otomatis menampilkan formulir ringkas **Serah Terima Shift Pagi (Manual)**.
+2. **Tidak perlu upload foto / file** dan tidak memicu pengiriman 4 foto WA.
+3. Cukup isi manual:
+   - **Uang fisik terakhir di laci**
+   - **Data transaksi tunai**
+   - **Data transaksi QRIS**
+   - **Data transaksi transfer bank**
+   - **Catatan-catatan tertentu** untuk shift berikutnya di hari yang sama
+4. Simpan serah terima — data langsung tampil otomatis pada **Ringkasan Serah Terima Shift** di Dashboard dan di bagian atas form Close Shift **Shift Siang**.
+
+### Close Shift Lengkap *(Khusus Shift Siang / Pulang 17:00 WIB)*
+> Berlaku **khusus** untuk **Shift Siang** (`12:00–17:00`), **Shift Siang 8J** (`09:00–17:00`), dan **Shift Full** (`07:00–17:00`).
+
 1. Sebelum pulang, buka menu **`Close Shift`**. Jika Anda menekan keluar akun saat shift masih aktif, akan muncul dialog dengan tombol **`Tutup Shift Sekarang`**.
-2. Isi nominal fisik uang laci, nilai struk close shift, total kas, QRIS, omset, transfer, sisa token listrik, serta catatan/alasan selisih.
-3. Lengkapi **4 foto bukti** (selfie close shift, foto struk, foto token listrik, foto CCTV / bukti transfer).
+2. Periksa ringkasan **Serah Terima Shift Pagi Hari Ini** (jika ada), lalu isi nominal fisik uang laci, nilai struk close shift, total kas, QRIS, omset, transfer, sisa token listrik, serta catatan/alasan selisih.
+3. Lengkapi foto bukti (selfie close shift, foto struk, foto token listrik, foto CCTV / bukti transfer).
 4. Simpan tutup shift, lalu klik **Bagikan WA** — ke-4 gambar dibagikan **sendiri-sendiri (terpisah)** agar mudah diperiksa, bukan digabung menjadi satu gambar.
 
 ---

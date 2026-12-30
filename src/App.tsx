@@ -3911,6 +3911,7 @@ export default function App() {
       alamat: payload.alamat,
       photoTimestamp: payload.photoTimestamp,
       role,
+      shiftName: stateRef.current.activeLogin?.shift || '',
       syncStatus: 'pending' as const,
     };
     const nextOpenSnapshot = appendAudit(
@@ -4043,6 +4044,13 @@ export default function App() {
     }).length;
     const activityCount = priorActivities + 1;
 
+    const isHandover = payload.closeType === 'handover';
+    const closingLogin = currentSnapshot.activeLogin;
+    const effectiveShiftName =
+      payload.shiftName ||
+      currentSnapshot.activeShift?.shiftName ||
+      closingLogin?.shift ||
+      (isHandover ? 'Shift Pagi' : 'Shift Siang');
     const record = {
       id,
       date: payload.periodEnd,
@@ -4051,6 +4059,8 @@ export default function App() {
       role,
       cashier: payload.cashier || adminUsername || (role === 'admin' ? 'Manager' : 'Kasir'),
       openShiftId: payload.openShiftId,
+      closeType: (isHandover ? 'handover' : 'full') as 'full' | 'handover',
+      shiftName: effectiveShiftName,
       modalAwal: payload.modalAwal,
       txCount: payload.txCount,
       activityCount,
@@ -4074,13 +4084,14 @@ export default function App() {
       googleFormUrl: payload.googleFormUrl,
       syncStatus: 'pending' as const,
     };
-    const closingLogin = currentSnapshot.activeLogin;
     const activeAdminToken = adminTokenRef.current;
     const auditedClosedSnapshot = appendAudit(
       { ...currentSnapshot, activeShift: null, shifts: [record, ...currentSnapshot.shifts] },
-      'Tutup Shift',
+      isHandover ? 'Serah Terima Shift Pagi (Manual)' : 'Tutup Shift',
       id,
-      `${record.cashier} · ${activityCount} aktivitas · Struk ${formatRp(payload.nilaiStrukCloseShift)} · Kas ${formatRp(payload.totalKasStruk)} · QRIS ${formatRp(payload.totalQrisStruk)} · Omset ${formatRp(payload.totalOmsetStruk)} · Transfer ${formatRp(payload.nominalTransfer)} · Token ${payload.sisaTokenListrik} · Selisih ${formatRp(diff)}${payload.catatanPenting ? ` · Catatan Penting: ${payload.catatanPenting}` : ''}`,
+      isHandover
+        ? `${record.cashier} (${effectiveShiftName}) · Fisik ${formatRp(payload.fisik)} · Tunai ${formatRp(payload.tunai)} · QRIS ${formatRp(payload.totalQrisStruk)} · Transfer ${formatRp(payload.nominalTransfer)}${payload.catatanPenting ? ` · Catatan: ${payload.catatanPenting}` : ''}`
+        : `${record.cashier} · ${activityCount} aktivitas · Struk ${formatRp(payload.nilaiStrukCloseShift)} · Kas ${formatRp(payload.totalKasStruk)} · QRIS ${formatRp(payload.totalQrisStruk)} · Omset ${formatRp(payload.totalOmsetStruk)} · Transfer ${formatRp(payload.nominalTransfer)} · Token ${payload.sisaTokenListrik} · Selisih ${formatRp(diff)}${payload.catatanPenting ? ` · Catatan Penting: ${payload.catatanPenting}` : ''}`,
       role
     );
     const nextClosedSnapshot: AppState = {
@@ -4107,8 +4118,10 @@ export default function App() {
 
     void publishLiveDelta({
       clientId: liveClientIdRef.current,
-      action: 'close-shift',
-      summary: `Close Shift oleh ${record.cashier} (Omset ${formatRp(payload.totalOmsetStruk || payload.tunai + payload.nonTunai)})`,
+      action: isHandover ? 'handover-shift' : 'close-shift',
+      summary: isHandover
+        ? `Serah Terima Shift Pagi oleh ${record.cashier} (Fisik ${formatRp(payload.fisik)})`
+        : `Close Shift oleh ${record.cashier} (Omset ${formatRp(payload.totalOmsetStruk || payload.tunai + payload.nonTunai)})`,
       actor: closingLogin
         ? {
             name: closingLogin.name,
@@ -4146,82 +4159,110 @@ export default function App() {
       shift: '-',
     });
 
-    const txt = [
-      'BERITA ACARA CLOSE SHIFT',
-      'KDKMP GINTANGAN BLIMBINGSARI, BANYUWANGI',
-      `ID        : ${id}`,
-      `Petugas   : ${record.cashier}`,
-      `Mulai     : ${formatDateTimeID(payload.periodStart)}`,
-      `Selesai   : ${formatDateTimeID(payload.periodEnd)}`,
-      `Trx       : ${payload.txCount} transaksi`,
-      `Aktivitas : ${activityCount} tercatat`,
-      '--------------------------------',
-      `Modal Awal    : ${formatRp(payload.modalAwal)}`,
-      `Tunai POS     : ${formatRp(payload.tunai)}`,
-      `Non-Tunai     : ${formatRp(payload.nonTunai)}`,
-      `Target Kas    : ${formatRp(expectedCash)}`,
-      `Fisik Laci    : ${formatRp(payload.fisik)}`,
-      `Selisih Kas   : ${formatRp(diff)}`,
-      '--------------------------------',
-      `Nilai Struk   : ${formatRp(payload.nilaiStrukCloseShift)}`,
-      `Total Kas     : ${formatRp(payload.totalKasStruk)}`,
-      `Total QRIS    : ${formatRp(payload.totalQrisStruk)}`,
-      `Total Omset   : ${formatRp(payload.totalOmsetStruk)}`,
-      `Nominal TF    : ${formatRp(payload.nominalTransfer)}`,
-      `Sisa Token    : ${payload.sisaTokenListrik}`,
-      `Foto Lampiran : Selfie, Struk, Token, CCTV, TF`,
-      `Catatan       : ${payload.alasan}`,
-      ...(payload.catatanPenting ? [`Catatan Penting: ${payload.catatanPenting}`] : []),
-      ...(payload.googleFormUrl ? [`Google Form   : ${payload.googleFormUrl}`] : []),
-    ].join('\n');
-    setReceipt({ title: 'Berita Acara Close Shift', content: txt });
-    setWaReportTarget({ kind: 'close-shift', shift: record });
-
-    const closeCaption = buildCloseShiftWaCaption({
-      shift: record,
-      branchLabel: nextClosedSnapshot.shiftSettings?.waBranchLabel || DEFAULT_WA_BRANCH_LABEL,
-      ccTags: resolveWaCcTags(
-        nextClosedSnapshot.shiftSettings,
-        telegramStatusRef.current?.defaultCcTags
-      ),
+    const txt = isHandover
+      ? [
+          'SERAH TERIMA SHIFT PAGI (MANUAL)',
+          'KDKMP GINTANGAN BLIMBINGSARI, BANYUWANGI',
+          `ID              : ${id}`,
+          `Petugas         : ${record.cashier} (${effectiveShiftName})`,
+          `Mulai           : ${formatDateTimeID(payload.periodStart)}`,
+          `Serah Terima    : ${formatDateTimeID(payload.periodEnd)}`,
+          `Trx             : ${payload.txCount} transaksi`,
+          '--------------------------------',
+          `Uang Fisik Laci : ${formatRp(payload.fisik)}`,
+          `Transaksi Tunai : ${formatRp(payload.tunai)}`,
+          `Transaksi QRIS  : ${formatRp(payload.totalQrisStruk)}`,
+          `Transfer Bank   : ${formatRp(payload.nominalTransfer)}`,
+          '--------------------------------',
+          ...(payload.catatanPenting ? [`Catatan Shift   : ${payload.catatanPenting}`] : ['Catatan Shift   : -']),
+          'Keterangan      : Tanpa upload foto (serah terima internal ke Shift Siang)',
+        ].join('\n')
+      : [
+          'BERITA ACARA CLOSE SHIFT',
+          'KDKMP GINTANGAN BLIMBINGSARI, BANYUWANGI',
+          `ID        : ${id}`,
+          `Petugas   : ${record.cashier}`,
+          `Mulai     : ${formatDateTimeID(payload.periodStart)}`,
+          `Selesai   : ${formatDateTimeID(payload.periodEnd)}`,
+          `Trx       : ${payload.txCount} transaksi`,
+          `Aktivitas : ${activityCount} tercatat`,
+          '--------------------------------',
+          `Modal Awal    : ${formatRp(payload.modalAwal)}`,
+          `Tunai POS     : ${formatRp(payload.tunai)}`,
+          `Non-Tunai     : ${formatRp(payload.nonTunai)}`,
+          `Target Kas    : ${formatRp(expectedCash)}`,
+          `Fisik Laci    : ${formatRp(payload.fisik)}`,
+          `Selisih Kas   : ${formatRp(diff)}`,
+          '--------------------------------',
+          `Nilai Struk   : ${formatRp(payload.nilaiStrukCloseShift)}`,
+          `Total Kas     : ${formatRp(payload.totalKasStruk)}`,
+          `Total QRIS    : ${formatRp(payload.totalQrisStruk)}`,
+          `Total Omset   : ${formatRp(payload.totalOmsetStruk)}`,
+          `Nominal TF    : ${formatRp(payload.nominalTransfer)}`,
+          `Sisa Token    : ${payload.sisaTokenListrik}`,
+          `Foto Lampiran : Selfie, Struk, Token, CCTV, TF`,
+          `Catatan       : ${payload.alasan}`,
+          ...(payload.catatanPenting ? [`Catatan Penting: ${payload.catatanPenting}`] : []),
+          ...(payload.googleFormUrl ? [`Google Form   : ${payload.googleFormUrl}`] : []),
+        ].join('\n');
+    setReceipt({
+      title: isHandover ? 'Serah Terima Shift Pagi' : 'Berita Acara Close Shift',
+      content: txt,
     });
-    void (async () => {
-      const collageSlots = [
-        { label: 'Struk Close Shift', src: record.strukPhoto || undefined },
-        { label: 'Sisa Token Listrik', src: record.tokenListrikPhoto || undefined },
-        {
-          label: 'Bukti Transfer / Form',
-          src: record.buktiTransferPhoto || record.closeSelfiePhoto || undefined,
-        },
-        { label: 'Foto CCTV', src: record.cctvPhoto || record.closeSelfiePhoto || undefined },
-      ];
-      const collageUrl = await buildWaCollageDataUrl(collageSlots).catch(() => null);
-      const fallbackImages = collageSlots
-        .filter((s) => s.src && s.src.startsWith('data:image/'))
-        .map((s, idx) => ({
-          dataUrl: s.src as string,
-          fileName: `CloseShift_${cleanFileName(record.id)}_${idx + 1}.jpg`,
-        }));
-      await triggerAutoTelegramReport({
-        reportKind: 'close-shift',
-        caption: closeCaption,
-        images: collageUrl
-          ? [
-              {
-                dataUrl: collageUrl,
-                fileName: `Laporan_Close_Shift_${cleanFileName(record.id)}_Kolase.jpg`,
-              },
-            ]
-          : fallbackImages,
-        label: 'Laporan Close Shift',
+
+    if (!isHandover) {
+      setWaReportTarget({ kind: 'close-shift', shift: record });
+
+      const closeCaption = buildCloseShiftWaCaption({
+        shift: record,
+        branchLabel: nextClosedSnapshot.shiftSettings?.waBranchLabel || DEFAULT_WA_BRANCH_LABEL,
+        ccTags: resolveWaCcTags(
+          nextClosedSnapshot.shiftSettings,
+          telegramStatusRef.current?.defaultCcTags
+        ),
       });
-    })();
+      void (async () => {
+        const collageSlots = [
+          { label: 'Struk Close Shift', src: record.strukPhoto || undefined },
+          { label: 'Sisa Token Listrik', src: record.tokenListrikPhoto || undefined },
+          {
+            label: 'Bukti Transfer / Form',
+            src: record.buktiTransferPhoto || record.closeSelfiePhoto || undefined,
+          },
+          { label: 'Foto CCTV', src: record.cctvPhoto || record.closeSelfiePhoto || undefined },
+        ];
+        const collageUrl = await buildWaCollageDataUrl(collageSlots).catch(() => null);
+        const fallbackImages = collageSlots
+          .filter((s) => s.src && s.src.startsWith('data:image/'))
+          .map((s, idx) => ({
+            dataUrl: s.src as string,
+            fileName: `CloseShift_${cleanFileName(record.id)}_${idx + 1}.jpg`,
+          }));
+        await triggerAutoTelegramReport({
+          reportKind: 'close-shift',
+          caption: closeCaption,
+          images: collageUrl
+            ? [
+                {
+                  dataUrl: collageUrl,
+                  fileName: `Laporan_Close_Shift_${cleanFileName(record.id)}_Kolase.jpg`,
+                },
+              ]
+            : fallbackImages,
+          label: 'Laporan Close Shift',
+        });
+      })();
+    }
 
     const syncStarted =
       gasConfigRef.current.url && navigator.onLine
         ? runBackgroundSync(nextClosedSnapshot, {
-            successMessage: `Close Shift & ${activityCount} aktivitas berhasil disinkronkan ke Sheets & Drive.`,
-            failureMessage: 'Close Shift tersimpan lokal (antre sinkron saat Cloud Sync siap).',
+            successMessage: isHandover
+              ? 'Serah terima Shift Pagi berhasil disinkronkan ke Sheets & Drive.'
+              : `Close Shift & ${activityCount} aktivitas berhasil disinkronkan ke Sheets & Drive.`,
+            failureMessage: isHandover
+              ? 'Serah terima Shift Pagi tersimpan lokal (antre sinkron saat Cloud Sync siap).'
+              : 'Close Shift tersimpan lokal (antre sinkron saat Cloud Sync siap).',
           })
         : Promise.resolve(false);
 
@@ -4238,7 +4279,11 @@ export default function App() {
     }
     setRole('kasir');
 
-    if (gasConfigRef.current.url && navigator.onLine) {
+    if (isHandover) {
+      notify(
+        'Serah terima Shift Pagi berhasil disimpan. Data siap dilihat Shift Siang.'
+      );
+    } else if (gasConfigRef.current.url && navigator.onLine) {
       notify(
         `Close Shift (${activityCount} aktivitas) tersimpan & akun otomatis keluar. Menyinkronkan ke Sheets & Drive...`,
         'info'
@@ -5056,6 +5101,7 @@ export default function App() {
         alamat: payload.alamat,
         photoTimestamp: payload.timestampText,
         role: nextRole,
+        shiftName: cleanedShift,
         syncStatus: 'pending',
       };
     }

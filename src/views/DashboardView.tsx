@@ -160,6 +160,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [state.products]
   );
   const lastClosedShift = state.shifts[0] || null;
+  const todayMorningHandover = useMemo(
+    () =>
+      state.shifts.find(
+        (s) =>
+          s.closeType === 'handover' &&
+          Boolean(s.date) &&
+          getWibDateKey(s.date) === todayWibKey
+      ) || null,
+    [state.shifts, todayWibKey]
+  );
   const activeLoginTodayMasuk = useMemo(() => {
     const loginName = (state.activeLogin?.name || '').trim().toLowerCase();
     if (!loginName) return false;
@@ -205,7 +215,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     }
 
-    if (lastClosedShift && Math.abs(safeNum(lastClosedShift.diff)) >= 10000) {
+    if (
+      lastClosedShift &&
+      lastClosedShift.closeType !== 'handover' &&
+      Math.abs(safeNum(lastClosedShift.diff)) >= 10000
+    ) {
       items.push({
         id: 'shift-cash-diff',
         level: 'high',
@@ -561,26 +575,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100 text-xs">
-            <div className="px-5 py-3.5 sm:px-6 space-y-1.5">
+            <div className="px-5 py-3.5 sm:px-6 space-y-2">
               <p className="font-semibold text-slate-800">Status Kas &amp; Shift Terakhir</p>
+              {todayMorningHandover && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5 space-y-1">
+                  <p className="font-semibold text-blue-900">
+                    Serah Terima Shift Pagi Hari Ini (oleh {todayMorningHandover.cashier})
+                  </p>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-blue-950 tabular-nums">
+                    <span>Uang Fisik: <strong>{formatRp(todayMorningHandover.fisik)}</strong></span>
+                    <span>Tunai: <strong>{formatRp(todayMorningHandover.tunai)}</strong></span>
+                    <span>QRIS: <strong>{formatRp(todayMorningHandover.totalQrisStruk)}</strong></span>
+                    <span>Transfer: <strong>{formatRp(todayMorningHandover.nominalTransfer)}</strong></span>
+                  </div>
+                  {todayMorningHandover.catatanPenting && (
+                    <p className="text-[11px] text-blue-900 leading-snug pt-0.5">
+                      Catatan: {todayMorningHandover.catatanPenting}
+                    </p>
+                  )}
+                </div>
+              )}
               {lastClosedShift ? (
-                <>
-                  <p className="text-slate-700 tabular-nums">
-                    Fisik terakhir: <strong>{formatRp(lastClosedShift.fisik)}</strong> · Selisih:{' '}
-                    <strong
-                      className={
-                        safeNum(lastClosedShift.diff) === 0
-                          ? 'text-emerald-700'
-                          : 'text-red-700'
-                      }
-                    >
-                      {formatRp(lastClosedShift.diff)}
-                    </strong>
-                  </p>
-                  <p className="text-slate-500">
-                    Oleh {lastClosedShift.cashier} · {formatDateTimeID(lastClosedShift.date)}
-                  </p>
-                </>
+                lastClosedShift.closeType === 'handover' ? (
+                  <>
+                    <p className="text-slate-700 tabular-nums">
+                      Serah terima manual · Fisik laci: <strong>{formatRp(lastClosedShift.fisik)}</strong>
+                    </p>
+                    <p className="text-slate-500">
+                      Oleh {lastClosedShift.cashier} · {formatDateTimeID(lastClosedShift.date)}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-slate-700 tabular-nums">
+                      Fisik terakhir: <strong>{formatRp(lastClosedShift.fisik)}</strong> · Selisih:{' '}
+                      <strong
+                        className={
+                          safeNum(lastClosedShift.diff) === 0
+                            ? 'text-emerald-700'
+                            : 'text-red-700'
+                        }
+                      >
+                        {formatRp(lastClosedShift.diff)}
+                      </strong>
+                    </p>
+                    <p className="text-slate-500">
+                      Oleh {lastClosedShift.cashier} · {formatDateTimeID(lastClosedShift.date)}
+                    </p>
+                  </>
+                )
               ) : (
                 <p className="text-slate-400">Belum ada tutup shift sebelumnya tercatat.</p>
               )}

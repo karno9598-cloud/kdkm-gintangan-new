@@ -45,6 +45,7 @@ import {
 } from '../lib/format';
 import { LiveGpsCamera } from '../components/LiveGpsCamera';
 import { getDailyTransactionSummary, runTransferOcr } from '../lib/reconcile';
+import { getCloseShiftModeForShift, getWibDateKey } from '../lib/schedule';
 
 export interface OpenShiftPayload {
   openedBy: string;
@@ -62,6 +63,8 @@ export interface CloseShiftPayload {
   periodStart: string;
   periodEnd: string;
   openShiftId?: string;
+  closeType?: 'full' | 'handover';
+  shiftName?: string;
   modalAwal: number;
   cashier: string;
   txCount: number;
@@ -276,6 +279,27 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
   const [cctvPhoto, setCctvPhoto] = useState('');
   const [nominalTransferInput, setNominalTransferInput] = useState('');
   const [transferPhoto, setTransferPhoto] = useState('');
+  // Manual handover state (Shift Pagi — no photo upload required)
+  const [closeFormModeOverride, setCloseFormModeOverride] = useState<'auto' | 'handover' | 'full'>('auto');
+  const [handoverTunaiInput, setHandoverTunaiInput] = useState('');
+  const [handoverQrisInput, setHandoverQrisInput] = useState('');
+  const [handoverTransferInput, setHandoverTransferInput] = useState('');
+
+  const currentShiftLabel = activeShift?.shiftName || activeLogin?.shift || '';
+  const defaultCloseFormMode = getCloseShiftModeForShift(currentShiftLabel);
+  const effectiveCloseFormMode: 'handover' | 'full' =
+    closeFormModeOverride === 'auto' ? defaultCloseFormMode : closeFormModeOverride;
+  const todayWibKey = getWibDateKey();
+  const todayMorningHandover = useMemo(
+    () =>
+      shifts.find(
+        (sh) =>
+          sh.closeType === 'handover' &&
+          Boolean(sh.date) &&
+          getWibDateKey(sh.date) === todayWibKey
+      ) || null,
+    [shifts, todayWibKey]
+  );
 
   // OCR state for Struk Close Shift & Token Listrik
   const [strukOcrLoading, setStrukOcrLoading] = useState(false);
@@ -719,6 +743,69 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
     });
   };
 
+  const handleSubmitHandoverShift = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (readOnly) return;
+    if (!closeBy.trim()) {
+      onNotify('Nama petugas Shift Pagi wajib diisi.', 'error');
+      return;
+    }
+    if (fisikInput === '') {
+      onNotify('Isi uang fisik terakhir di laci terlebih dahulu.', 'warning');
+      return;
+    }
+    if (handoverTunaiInput === '') {
+      onNotify('Isi data transaksi tunai (isi 0 jika tidak ada).', 'warning');
+      return;
+    }
+    if (handoverQrisInput === '') {
+      onNotify('Isi data transaksi QRIS (isi 0 jika tidak ada).', 'warning');
+      return;
+    }
+    if (handoverTransferInput === '') {
+      onNotify('Isi data transaksi transfer bank (isi 0 jika tidak ada).', 'warning');
+      return;
+    }
+    const tunaiManual = Math.max(0, Math.round(safeNum(handoverTunaiInput, 0)));
+    const qrisManual = Math.max(0, Math.round(safeNum(handoverQrisInput, 0)));
+    const tfManual = Math.max(0, Math.round(safeNum(handoverTransferInput, 0)));
+    const fisikManual = Math.max(0, Math.round(safeNum(fisikInput, 0)));
+    const totalOmsetManual = tunaiManual + qrisManual + tfManual;
+    onCloseShift({
+      periodStart: activeShiftWindow.startIso,
+      periodEnd: new Date().toISOString(),
+      openShiftId: activeShift?.id,
+      closeType: 'handover',
+      shiftName: currentShiftLabel || 'Shift Pagi',
+      modalAwal: activeShiftWindow.modalAwal,
+      cashier: closeBy.trim(),
+      txCount: activeShiftWindow.txCount,
+      tunai: tunaiManual,
+      nonTunai: qrisManual + tfManual,
+      fisik: fisikManual,
+      alasan: 'Serah terima Shift Pagi (manual tanpa upload foto)',
+      catatanPenting: closeCatatanPenting.trim(),
+      closeSelfiePhoto: '',
+      nilaiStrukCloseShift: totalOmsetManual,
+      totalKasStruk: tunaiManual,
+      totalQrisStruk: qrisManual,
+      totalOmsetStruk: totalOmsetManual,
+      strukPhoto: '',
+      sisaTokenListrik: '',
+      tokenListrikPhoto: '',
+      cctvPhoto: '',
+      nominalTransfer: tfManual,
+      buktiTransferPhoto: '',
+      googleFormUrl: '',
+    });
+    setFisikInput('');
+    setHandoverTunaiInput('');
+    setHandoverQrisInput('');
+    setHandoverTransferInput('');
+    setCloseCatatanPenting('');
+    if (mode === 'full') setShiftMode('open');
+  };
+
   const handleSubmitCloseShift = (e: React.FormEvent) => {
     e.preventDefault();
     if (readOnly) return;
@@ -770,6 +857,8 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
       periodStart: activeShiftWindow.startIso,
       periodEnd: new Date().toISOString(),
       openShiftId: activeShift?.id,
+      closeType: 'full',
+      shiftName: currentShiftLabel || 'Shift Siang',
       modalAwal: activeShiftWindow.modalAwal,
       cashier: closeBy.trim(),
       txCount: activeShiftWindow.txCount,
@@ -1492,20 +1581,227 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                     </button>
                   </div>
                 </form>
+              ) : effectiveCloseFormMode === 'handover' ? (
+                <form
+                  onSubmit={handleSubmitHandoverShift}
+                  className="rounded-2xl border border-slate-200 bg-white overflow-hidden"
+                >
+                  <div className="px-4 py-3.5 sm:px-5 border-b border-slate-100 flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Serah Terima Shift Pagi (Manual · Tanpa Upload Foto)
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Shift Pagi cukup mengisi angka manual & catatan untuk Shift Siang di hari yang sama. Close Shift lengkap dengan foto hanya untuk Shift Siang / pulang pukul 17:00 WIB.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCloseFormModeOverride('full')}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      Ganti ke Close Shift Lengkap (17:00)
+                    </button>
+                  </div>
+
+                  <div className="p-4 sm:p-5 space-y-4">
+                    <div className="rounded-xl border border-blue-200/80 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-950">
+                      <p className="font-semibold">Tidak perlu unggah foto / struk / token / CCTV</p>
+                      <p className="mt-0.5 text-blue-800">
+                        Data yang Anda isi langsung tampil di Dashboard dan halaman Close Shift Shift Siang agar serah terima hari yang sama tetap sinkron.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label htmlFor="ho-by" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Nama Petugas Shift Pagi *
+                        </label>
+                        <input
+                          id="ho-by"
+                          type="text"
+                          required
+                          disabled={readOnly}
+                          value={closeBy}
+                          onChange={(e) => setCloseBy(e.target.value)}
+                          placeholder="Nama lengkap petugas"
+                          className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="ho-fisik" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Uang Fisik Terakhir di Laci (Rp) *
+                        </label>
+                        <input
+                          id="ho-fisik"
+                          type="number"
+                          min={0}
+                          required
+                          disabled={readOnly}
+                          value={fisikInput}
+                          onChange={(e) => setFisikInput(e.target.value)}
+                          placeholder={String(activeShiftWindow.targetKasFisik || 0)}
+                          className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums focus:bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="ho-tunai" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Data Transaksi Tunai (Rp) *
+                        </label>
+                        <input
+                          id="ho-tunai"
+                          type="number"
+                          min={0}
+                          required
+                          disabled={readOnly}
+                          value={handoverTunaiInput}
+                          onChange={(e) => setHandoverTunaiInput(e.target.value)}
+                          placeholder={String(activeShiftWindow.tunai || 0)}
+                          className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums focus:bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="ho-qris" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Data Transaksi QRIS (Rp) *
+                        </label>
+                        <input
+                          id="ho-qris"
+                          type="number"
+                          min={0}
+                          required
+                          disabled={readOnly}
+                          value={handoverQrisInput}
+                          onChange={(e) => setHandoverQrisInput(e.target.value)}
+                          placeholder="0"
+                          className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums focus:bg-white"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label htmlFor="ho-tf" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Data Transaksi Transfer Bank (Rp) *
+                        </label>
+                        <input
+                          id="ho-tf"
+                          type="number"
+                          min={0}
+                          required
+                          disabled={readOnly}
+                          value={handoverTransferInput}
+                          onChange={(e) => setHandoverTransferInput(e.target.value)}
+                          placeholder="0"
+                          className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums focus:bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Target Laci Sistem</span>
+                        <span className="font-bold text-slate-900">{formatRp(activeShiftWindow.targetKasFisik)}</span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Uang Fisik Diisi</span>
+                        <span className="font-bold text-slate-900">{fisikInput !== '' ? formatRp(Math.max(0, safeNum(fisikInput, 0))) : '-'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Total Non-Tunai</span>
+                        <span className="font-bold text-slate-900">
+                          {formatRp(Math.max(0, safeNum(handoverQrisInput, 0)) + Math.max(0, safeNum(handoverTransferInput, 0)))}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">Total Omset Pagi</span>
+                        <span className="font-bold text-emerald-700">
+                          {formatRp(
+                            Math.max(0, safeNum(handoverTunaiInput, 0)) +
+                              Math.max(0, safeNum(handoverQrisInput, 0)) +
+                              Math.max(0, safeNum(handoverTransferInput, 0))
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="ho-catatan" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Catatan-Catatan untuk Shift Berikutnya (Hari yang Sama)
+                      </label>
+                      <textarea
+                        id="ho-catatan"
+                        rows={3}
+                        disabled={readOnly}
+                        value={closeCatatanPenting}
+                        onChange={(e) => setCloseCatatanPenting(e.target.value)}
+                        placeholder="Contoh: kembalian Rp5.000 mulai menipis, pesanan galon datang jam 14.00, titipan pelanggan..."
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={readOnly}
+                      className="w-full min-h-[46px] rounded-xl bg-slate-900 px-4 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-45 inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <StopCircle className="w-4 h-4" />
+                      Simpan Serah Terima Shift Pagi
+                    </button>
+                  </div>
+                </form>
               ) : (
                 <form
                   onSubmit={handleSubmitCloseShift}
                   className="rounded-2xl border border-slate-200 bg-white overflow-hidden"
                 >
-                  <div className="px-4 py-3.5 sm:px-5 border-b border-slate-100">
-                    <h3 className="text-sm font-bold text-slate-900">Berita Acara Close Shift Lengkap</h3>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Menghitung {activeShiftWindow.txCount} transaksi sejak{' '}
-                      {formatDateTimeID(activeShiftWindow.startIso)}. Seluruh foto otomatis diunggah privat ke Google Drive.
-                    </p>
+                  <div className="px-4 py-3.5 sm:px-5 border-b border-slate-100 flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Berita Acara Close Shift Lengkap (Shift Siang / 17:00 WIB)
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Menghitung {activeShiftWindow.txCount} transaksi sejak{' '}
+                        {formatDateTimeID(activeShiftWindow.startIso)}. Seluruh foto otomatis diunggah privat ke Google Drive.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCloseFormModeOverride('handover')}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      Mode Serah Terima Shift Pagi (Manual)
+                    </button>
                   </div>
 
                   <div className="p-4 sm:p-5 space-y-5">
+                    {todayMorningHandover && (
+                      <div className="rounded-xl border border-blue-200/80 bg-blue-50/70 p-3.5 text-xs space-y-1.5">
+                        <p className="font-bold text-blue-950">
+                          Serah Terima Shift Pagi Hari Ini (oleh {todayMorningHandover.cashier})
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums text-[11px]">
+                          <div>
+                            <span className="text-blue-700 block">Uang Fisik Laci</span>
+                            <strong className="text-blue-950">{formatRp(todayMorningHandover.fisik)}</strong>
+                          </div>
+                          <div>
+                            <span className="text-blue-700 block">Tunai</span>
+                            <strong className="text-blue-950">{formatRp(todayMorningHandover.tunai)}</strong>
+                          </div>
+                          <div>
+                            <span className="text-blue-700 block">QRIS</span>
+                            <strong className="text-blue-950">{formatRp(todayMorningHandover.totalQrisStruk ?? 0)}</strong>
+                          </div>
+                          <div>
+                            <span className="text-blue-700 block">Transfer Bank</span>
+                            <strong className="text-blue-950">{formatRp(todayMorningHandover.nominalTransfer ?? 0)}</strong>
+                          </div>
+                        </div>
+                        {todayMorningHandover.catatanPenting && (
+                          <p className="text-blue-900 whitespace-pre-wrap leading-relaxed pt-1 border-t border-blue-200/70">
+                            <strong>Catatan:</strong> {todayMorningHandover.catatanPenting}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {/* Catatan Penting dari Open Shift Saat Ini */}
                     {activeShift && (
                       <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3.5 text-xs space-y-1">
@@ -2306,13 +2602,26 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                 {shifts.length === 0 ? (
                   <p className="p-6 text-center text-xs text-slate-500">Belum ada laporan Close Shift.</p>
                 ) : (
-                  shifts.map((sh) => (
+                  shifts.map((sh) => {
+                    const isHandover = sh.closeType === 'handover';
+                    return (
                     <div key={sh.id} className="p-4 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-mono text-xs font-bold text-slate-900">{sh.id}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-mono text-xs font-bold text-slate-900">{sh.id}</p>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                isHandover
+                                  ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                              }`}
+                            >
+                              {isHandover ? 'Serah Terima Pagi' : 'Close Shift 17:00'}
+                            </span>
+                          </div>
                           <p className="text-xs font-semibold text-slate-800 mt-0.5 truncate">
-                            Close oleh: {sh.cashier}
+                            {isHandover ? 'Serah terima oleh' : 'Close oleh'}: {sh.cashier}
                           </p>
                           <p className="text-[11px] text-slate-500 tabular-nums">
                             {formatDateTimeID(sh.date)} · {sh.txCount} trx
@@ -2324,62 +2633,85 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50/80 rounded-xl p-3 border border-slate-100">
-                        <div>
-                          <span className="text-slate-500 block">Nilai Struk</span>
-                          <span className="font-bold text-slate-900 tabular-nums">
-                            {formatRp(sh.nilaiStrukCloseShift ?? 0)}
-                          </span>
+                      {isHandover ? (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-blue-50/50 rounded-xl p-3 border border-blue-100">
+                          <div>
+                            <span className="text-slate-500 block">Uang Fisik Laci</span>
+                            <span className="font-bold text-slate-900 tabular-nums">{formatRp(sh.fisik ?? 0)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Tunai</span>
+                            <span className="font-bold text-slate-900 tabular-nums">{formatRp(sh.tunai ?? 0)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">QRIS</span>
+                            <span className="font-bold text-slate-900 tabular-nums">{formatRp(sh.totalQrisStruk ?? 0)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block">Transfer Bank</span>
+                            <span className="font-bold text-slate-900 tabular-nums">{formatRp(sh.nominalTransfer ?? 0)}</span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-500 block">Total Kas</span>
-                          <span className="font-bold text-slate-900 tabular-nums">
-                            {formatRp(sh.totalKasStruk ?? 0)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Total QRIS</span>
-                          <span className="font-bold text-slate-900 tabular-nums">
-                            {formatRp(sh.totalQrisStruk ?? 0)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Total Omset</span>
-                          <span className="font-bold text-emerald-700 tabular-nums">
-                            {formatRp(sh.totalOmsetStruk ?? 0)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Bukti Transfer</span>
-                          <span className="font-bold text-slate-900 tabular-nums">
-                            {formatRp(sh.nominalTransfer ?? 0)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Sisa Token</span>
-                          <span className="font-bold text-slate-900 tabular-nums">
-                            {sh.sisaTokenListrik || '-'}
-                          </span>
-                        </div>
-                        <div className="col-span-2 sm:col-span-3 pt-1.5 border-t border-slate-200/70 flex items-center justify-between">
-                          <span className="text-slate-500">Selisih Kas Laci</span>
-                          <span
-                            className={`font-bold tabular-nums ${
-                              sh.diff === 0 ? 'text-emerald-700' : 'text-amber-700'
-                            }`}
-                          >
-                            {formatRp(sh.diff)}
-                          </span>
-                        </div>
-                      </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50/80 rounded-xl p-3 border border-slate-100">
+                            <div>
+                              <span className="text-slate-500 block">Nilai Struk</span>
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {formatRp(sh.nilaiStrukCloseShift ?? 0)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Total Kas</span>
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {formatRp(sh.totalKasStruk ?? 0)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Total QRIS</span>
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {formatRp(sh.totalQrisStruk ?? 0)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Total Omset</span>
+                              <span className="font-bold text-emerald-700 tabular-nums">
+                                {formatRp(sh.totalOmsetStruk ?? 0)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Bukti Transfer</span>
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {formatRp(sh.nominalTransfer ?? 0)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Sisa Token</span>
+                              <span className="font-bold text-slate-900 tabular-nums">
+                                {sh.sisaTokenListrik || '-'}
+                              </span>
+                            </div>
+                            <div className="col-span-2 sm:col-span-3 pt-1.5 border-t border-slate-200/70 flex items-center justify-between">
+                              <span className="text-slate-500">Selisih Kas Laci</span>
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  sh.diff === 0 ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {formatRp(sh.diff)}
+                              </span>
+                            </div>
+                          </div>
 
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {renderThumbOrDrive(sh.closeSelfiePhoto, sh.closeSelfieDriveUrl, 'Selfie', `Selfie_${sh.id}`)}
-                        {renderThumbOrDrive(sh.strukPhoto, sh.strukDriveUrl, 'Struk', `Struk_${sh.id}`)}
-                        {renderThumbOrDrive(sh.tokenListrikPhoto, sh.tokenDriveUrl, 'Token', `Token_${sh.id}`)}
-                        {renderThumbOrDrive(sh.cctvPhoto, sh.cctvDriveUrl, 'CCTV', `CCTV_${sh.id}`)}
-                        {renderThumbOrDrive(sh.buktiTransferPhoto, sh.transferDriveUrl, 'Transfer', `Transfer_${sh.id}`)}
-                      </div>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {renderThumbOrDrive(sh.closeSelfiePhoto, sh.closeSelfieDriveUrl, 'Selfie', `Selfie_${sh.id}`)}
+                            {renderThumbOrDrive(sh.strukPhoto, sh.strukDriveUrl, 'Struk', `Struk_${sh.id}`)}
+                            {renderThumbOrDrive(sh.tokenListrikPhoto, sh.tokenDriveUrl, 'Token', `Token_${sh.id}`)}
+                            {renderThumbOrDrive(sh.cctvPhoto, sh.cctvDriveUrl, 'CCTV', `CCTV_${sh.id}`)}
+                            {renderThumbOrDrive(sh.buktiTransferPhoto, sh.transferDriveUrl, 'Transfer', `Transfer_${sh.id}`)}
+                          </div>
+                        </>
+                      )}
 
                       {sh.catatanPenting && (
                         <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-950">
@@ -2390,6 +2722,7 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                         <span className="truncate flex-1 min-w-0">Catatan: {sh.alasan}</span>
+                        {!isHandover && (
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {isAdmin && onShareWaCloseShiftAttendance && (
                             <button
@@ -2466,9 +2799,11 @@ export const KeuanganView: React.FC<KeuanganViewProps> = ({
                             </a>
                           )}
                         </div>
+                        )}
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
