@@ -19,8 +19,13 @@ import {
   Share2,
   ShieldCheck,
 } from 'lucide-react';
-import type { Employee } from '../types';
-import type { LiveConnectionStatus, PublicAccountSession } from '../lib/liveSync';
+import type { AttendanceRecord, Employee } from '../types';
+import {
+  getDeviceLabel,
+  requestAccountLogoutByStaff,
+  type LiveConnectionStatus,
+  type PublicAccountSession,
+} from '../lib/liveSync';
 import { cleanFileName, copyToClipboard, formatDateTimeID, getWibParts, safeNum } from '../lib/format';
 import { shareToWhatsAppNative } from '../lib/whatsappReport';
 import { getPositionSummary, normalizePortalPosition, PORTAL_POSITIONS } from '../lib/permissions';
@@ -88,8 +93,10 @@ interface PortalLoginGateProps {
   defaultName?: string;
   defaultAttendanceType?: PortalAttendanceType;
   employees?: Employee[];
+  attendance?: AttendanceRecord[];
   cloudConfigured: boolean;
   hasActiveShift?: boolean;
+  activeShiftOwner?: string;
   lastCloseShiftNote?: { text: string; cashier: string; date: string } | null;
   liveStatus?: LiveConnectionStatus;
   onlineCount?: number;
@@ -116,8 +123,10 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
   defaultName = '',
   defaultAttendanceType = 'Masuk',
   employees = [],
+  attendance = [],
   cloudConfigured,
   hasActiveShift = false,
+  activeShiftOwner = '',
   lastCloseShiftNote = null,
   liveStatus = 'connecting',
   onlineCount = 0,
@@ -152,6 +161,67 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
       setOpenShiftNow(false);
     }
   }, [defaultAttendanceType]);
+
+  const [confirmDuplicateAtt, setConfirmDuplicateAtt] = useState(false);
+  const [confirmPulangOpenShift, setConfirmPulangOpenShift] = useState(false);
+  const [sendingUnlockReq, setSendingUnlockReq] = useState(false);
+  const [unlockReqMessage, setUnlockReqMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (hasActiveShift) {
+      setOpenShiftNow(false);
+    }
+  }, [hasActiveShift]);
+
+  useEffect(() => {
+    setConfirmDuplicateAtt(false);
+    setConfirmPulangOpenShift(false);
+    setUnlockReqMessage(null);
+  }, [name, attendanceType]);
+
+  const duplicateAttendanceToday = useMemo(() => {
+    const cleanName = name.trim().toLowerCase();
+    if (!cleanName) return null;
+    return (
+      attendance.find((a) => {
+        if (a.employeeName.trim().toLowerCase() !== cleanName) return false;
+        if (!a.timestampISO || getWibDateKey(a.timestampISO) !== todayWibKey) return false;
+        if (attendanceType === 'Masuk') return a.status === 'Masuk' || a.status === 'Hadir';
+        return a.status === attendanceType;
+      }) || null
+    );
+  }, [attendance, attendanceType, name, todayWibKey]);
+
+  const isPulangWithOwnOpenShift = useMemo(() => {
+    if (attendanceType !== 'Pulang' || !hasActiveShift) return false;
+    const cleanName = name.trim().toLowerCase();
+    const ownerClean = activeShiftOwner.trim().toLowerCase();
+    if (!cleanName || !ownerClean) return false;
+    return cleanName === ownerClean;
+  }, [activeShiftOwner, attendanceType, hasActiveShift, name]);
+
+  const handleRequestAdminUnlock = async () => {
+    const cleanName = name.trim();
+    if (!cleanName || sendingUnlockReq) return;
+    setSendingUnlockReq(true);
+    try {
+      const res = await requestAccountLogoutByStaff({
+        name: cleanName,
+        position,
+        deviceLabel: getDeviceLabel(),
+      });
+      if (res.ok) {
+        const msg =
+          res.message || 'Permintaan terkirim ke Admin/Manager. Silakan tunggu beberapa saat.';
+        setUnlockReqMessage(msg);
+        onNotify(msg, 'success');
+      } else {
+        onNotify(res.error || 'Gagal mengirim permintaan ke Admin.', 'error');
+      }
+    } finally {
+      setSendingUnlockReq(false);
+    }
+  };
 
   const activeEmployees = useMemo(() => {
     return [...employees]
@@ -1039,25 +1109,32 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
               {/* Open Shift while Logging In (Kasir & Admin/Pengurus only, Masuk mode only) */}
               {isMasukMode && positionSummary.canOpenShiftOnLogin && (
                 <div className="pt-5 border-t border-slate-100 space-y-3">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={openShiftNow}
-                      onChange={(e) => setOpenShiftNow(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-800 focus:ring-red-700"
-                    />
-                    <div>
-                      <span className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
-                        <PlayCircle className="w-4 h-4 text-emerald-700" />
-                        {hasActiveShift
-                          ? 'Perbarui Open Shift saat Login (Opsional)'
-                          : 'Sekaligus Open Shift saat Login'}
-                      </span>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Catat modal awal kas laci dan catatan pembukaan agar tampil di Dashboard &amp; Close Shift.
+                  {hasActiveShift ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      <p className="font-semibold">Shift saat ini masih terbuka</p>
+                      <p className="mt-0.5 text-amber-800">
+                        Anda tetap bisa langsung login dan bekerja tanpa membuka shift baru agar data kas shift sebelumnya tidak tertimpa. Tutup shift lama terlebih dahulu jika ingin pergantian shift.
                       </p>
                     </div>
-                  </label>
+                  ) : (
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={openShiftNow}
+                        onChange={(e) => setOpenShiftNow(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-800 focus:ring-red-700"
+                      />
+                      <div>
+                        <span className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                          <PlayCircle className="w-4 h-4 text-emerald-700" />
+                          Sekaligus Open Shift saat Login
+                        </span>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Catat modal awal kas laci dan catatan pembukaan agar tampil di Dashboard &amp; Close Shift.
+                        </p>
+                      </div>
+                    </label>
+                  )}
 
                   {openShiftNow && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pl-6">
@@ -1192,6 +1269,61 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
                 )}
               </div>
 
+              {duplicateAttendanceToday && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-2 text-amber-950">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-bold">
+                        Anda sudah Absen {attendanceType} hari ini
+                      </p>
+                      <p className="text-amber-900">
+                        Tercatat pada{' '}
+                        <strong>
+                          {duplicateAttendanceToday.timestampText ||
+                            formatDateTimeID(duplicateAttendanceToday.timestampISO)}
+                        </strong>
+                        . Jika tadi hanya ingin mengecek atau salah tekan, tidak perlu absen ulang.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-amber-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={confirmDuplicateAtt}
+                      onChange={(e) => setConfirmDuplicateAtt(e.target.checked)}
+                      className="h-4 w-4 rounded border-amber-400 text-amber-700 focus:ring-amber-600"
+                    />
+                    Ya, tetap catat ulang absen {attendanceType} hari ini
+                  </label>
+                </div>
+              )}
+
+              {isPulangWithOwnOpenShift && (
+                <div className="rounded-xl border border-red-200 bg-red-50/90 p-3.5 space-y-2 text-red-950">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-bold">Perhatian: Shift Anda Belum Ditutup!</p>
+                      <p className="text-red-800">
+                        Shift atas nama <strong>{activeShiftOwner}</strong> masih terbuka. Sebaiknya
+                        login terlebih dahulu lalu selesaikan <strong>Close Shift</strong> agar kas
+                        harian tercatat rapi sebelum Absen Pulang.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-red-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={confirmPulangOpenShift}
+                      onChange={(e) => setConfirmPulangOpenShift(e.target.checked)}
+                      className="h-4 w-4 rounded border-red-400 text-red-800 focus:ring-red-700"
+                    />
+                    Saya mengerti, tetap catat Absen Pulang (Admin akan menutup shift)
+                  </label>
+                </div>
+              )}
+
               {loginConflict && (
                 <div className="rounded-xl border border-red-200 bg-red-50/90 p-3.5 space-y-2.5 text-red-900">
                   <div className="flex items-start gap-2">
@@ -1223,6 +1355,32 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
                       Ambil Alih Sesi (Keluarkan Perangkat Lama)
                     </button>
                   )}
+                  {!isAdminSelected && loginConflict.code === 'ALREADY_LOGGED_IN' && (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        disabled={sendingUnlockReq || Boolean(unlockReqMessage)}
+                        onClick={() => void handleRequestAdminUnlock()}
+                        className="w-full rounded-lg bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-55 inline-flex items-center justify-center gap-1.5"
+                      >
+                        {sendingUnlockReq ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <MessageCircle className="w-4 h-4" />
+                        )}
+                        {unlockReqMessage
+                          ? 'Permintaan Sudah Terkirim ke Admin'
+                          : sendingUnlockReq
+                            ? 'Mengirim Permintaan...'
+                            : 'Minta Admin Keluarkan Akun'}
+                      </button>
+                      {unlockReqMessage && (
+                        <p className="text-[11px] text-emerald-800 font-medium bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                          {unlockReqMessage}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1233,7 +1391,9 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
                   !name.trim() ||
                   !selfiePhoto ||
                   (requiresFaceScan && faceScanStatus !== 'verified') ||
-                  (isAdminSelected && (!adminUsername.trim() || !adminPassword))
+                  (isAdminSelected && (!adminUsername.trim() || !adminPassword)) ||
+                  (Boolean(duplicateAttendanceToday) && !confirmDuplicateAtt) ||
+                  (isPulangWithOwnOpenShift && !confirmPulangOpenShift)
                 }
                 className={`w-full min-h-[46px] rounded-xl px-4 py-3 text-sm font-semibold text-white disabled:opacity-45 transition-colors inline-flex items-center justify-center gap-2 ${
                   attendanceType === 'Masuk'

@@ -165,6 +165,7 @@ const REQUEST_TYPE_LABELS: Record<AdminRequestType, string> = {
   jadwal: 'Jadwal Masuk & Libur',
   absensi: 'Data & Koreksi Absensi',
   karyawan: 'Data Nama Karyawan',
+  akun: 'Akses Akun & Sesi Perangkat',
 };
 
 const ACTION_KIND_LABELS: Record<AdminRequestActionKind, string> = {
@@ -174,6 +175,7 @@ const ACTION_KIND_LABELS: Record<AdminRequestActionKind, string> = {
   tukar_jadwal: 'Tukar Jadwal Antar Karyawan',
   koreksi_absensi: 'Koreksi / Susulan Absensi',
   permintaan_data: 'Permintaan Rekap / Data',
+  keluarkan_akun: 'Keluarkan Akun (Sesi Perangkat)',
 };
 
 export const AbsensiView: React.FC<AbsensiViewProps> = ({

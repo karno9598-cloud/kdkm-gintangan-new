@@ -303,7 +303,7 @@ export function mergeRemoteIntoLocalState(
       localState.transactions,
       remote.transactions,
       (x) => x.id,
-      { sortNewest: true, maxItems: 1000 }
+      { sortNewest: true, maxItems: 3000 }
     );
   }
 
@@ -312,7 +312,7 @@ export function mergeRemoteIntoLocalState(
       localState.subsidyRecords,
       remote.subsidyRecords,
       (x) => x.id,
-      { sortNewest: true, maxItems: 1000 }
+      { sortNewest: true, maxItems: 2000 }
     );
   }
 
@@ -321,7 +321,7 @@ export function mergeRemoteIntoLocalState(
       localState.attendance,
       remote.attendance,
       (x) => x.id,
-      { sortNewest: true, maxItems: 500 }
+      { sortNewest: true, maxItems: 1500 }
     );
   }
 
@@ -330,7 +330,7 @@ export function mergeRemoteIntoLocalState(
       localState.stockLogs,
       remote.stockLogs,
       (x) => x.id,
-      { sortNewest: true, maxItems: 1000 }
+      { sortNewest: true, maxItems: 2000 }
     );
   }
 
@@ -339,7 +339,7 @@ export function mergeRemoteIntoLocalState(
       localState.goodsReceipts || [],
       remote.goodsReceipts,
       (x) => x.id,
-      { sortNewest: true, maxItems: 300 }
+      { sortNewest: true, maxItems: 600 }
     );
   }
 
@@ -366,35 +366,35 @@ export function mergeRemoteIntoLocalState(
       localState.vehicleLogs,
       remote.vehicleLogs,
       (x) => x.id,
-      { sortNewest: true, maxItems: 1000 }
+      { sortNewest: true, maxItems: 2000 }
     );
   }
 
   if (Array.isArray(remote.shifts) || remote.shifts === undefined) {
     next.shifts = mergeLists<ShiftRecord>(localState.shifts, remote.shifts, (x) => x.id, {
       sortNewest: true,
-      maxItems: 300,
+      maxItems: 600,
     });
   }
 
   if (Array.isArray(remote.loginLogs) || remote.loginLogs === undefined) {
     next.loginLogs = mergeLists<LoginLog>(localState.loginLogs, remote.loginLogs, (x) => x.id, {
       sortNewest: true,
-      maxItems: 500,
+      maxItems: 1500,
     });
   }
 
   if (Array.isArray(remote.cashLogs) || remote.cashLogs === undefined) {
     next.cashLogs = mergeLists<CashLog>(localState.cashLogs, remote.cashLogs, (x) => x.id, {
       sortNewest: true,
-      maxItems: 1000,
+      maxItems: 2000,
     });
   }
 
   if (Array.isArray(remote.auditLogs) || remote.auditLogs === undefined) {
     next.auditLogs = mergeLists<AuditLog>(localState.auditLogs, remote.auditLogs, (x) => x.id, {
       sortNewest: true,
-      maxItems: 2000,
+      maxItems: 3000,
     });
   }
 
@@ -796,3 +796,31 @@ export async function adminForceCloseShift(params: {
     return { ok: false, error: 'Gagal menghubungi server.' };
   }
 }
+
+export async function requestAccountLogoutByStaff(params: {
+  name: string;
+  position?: string;
+  deviceLabel?: string;
+  reason?: string;
+}): Promise<{ ok: boolean; error?: string; message?: string }> {
+  try {
+    const res = await fetch('/api/session/request-logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      message?: string;
+    };
+    return {
+      ok: Boolean(res.ok && json.ok),
+      error: json.error,
+      message: json.message,
+    };
+  } catch {
+    return { ok: false, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+

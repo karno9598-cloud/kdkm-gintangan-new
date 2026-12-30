@@ -1901,7 +1901,34 @@ function toPublicAccountSession(rec: ActiveAccountSessionRecord) {
   };
 }
 
+const IDLE_SESSION_EXPIRY_MS = 12 * 60 * 60 * 1000;
+
+function pruneExpiredActiveSessions(broadcastIfChanged = false): number {
+  const nowMs = Date.now();
+  let removed = 0;
+  for (const [key, rec] of Object.entries(activeSessionsStore.sessions)) {
+    const lastMs = new Date(rec.lastSeenAt || rec.loggedInAt || '').getTime();
+    if (Number.isFinite(lastMs) && nowMs - lastMs > IDLE_SESSION_EXPIRY_MS) {
+      delete activeSessionsStore.sessions[key];
+      markLoginRevoked(rec.loginId);
+      removed += 1;
+    }
+  }
+  if (removed > 0) {
+    saveActiveSessionsStore(activeSessionsStore);
+    if (broadcastIfChanged) {
+      broadcastSseEvent('sessions', { activeSessions: getPublicActiveSessionsList() });
+    }
+  }
+  return removed;
+}
+
+setInterval(() => {
+  pruneExpiredActiveSessions(true);
+}, 15 * 60 * 1000).unref?.();
+
 function getPublicActiveSessionsList() {
+  pruneExpiredActiveSessions(false);
   const onlineKeys = new Set<string>();
   for (const [cid, c] of liveClients.entries()) {
     if (c.res.writableEnded || c.res.destroyed) {
@@ -2536,6 +2563,7 @@ app.post('/api/session/claim', (req: Request, res: Response) => {
   }
 
   const nowIso = new Date().toISOString();
+  pruneExpiredActiveSessions(false);
   const existing = activeSessionsStore.sessions[accountKey];
   const adminSession = getValidSession(req);
   const isRevoked = activeSessionsStore.revokedLoginIds.includes(loginId);
@@ -2554,11 +2582,11 @@ app.post('/api/session/claim', (req: Request, res: Response) => {
     const sameToken = Boolean(sessionToken) && safeEqualStrings(existing.sessionToken, sessionToken || '');
 
     if (sameDevice || sameToken) {
-      if (verifyOnly && existing.loginId !== loginId && isRevoked) {
+      if (verifyOnly && existing.loginId !== loginId) {
         res.status(410).json({
           ok: false,
           code: 'SESSION_REVOKED',
-          error: 'Sesi ini sudah berakhir atau dikeluarkan oleh Admin.',
+          error: 'Sesi tab lama sudah berakhir atau digantikan login baru. Silakan login kembali jika diperlukan.',
         });
         return;
       }
@@ -2660,21 +2688,123 @@ app.post('/api/session/release', (req: Request, res: Response) => {
     res.json({ ok: true, activeSessions: getPublicActiveSessionsList() });
     return;
   }
+  const hasAdmin = Boolean(getValidSession(req));
   const isOwner =
     existing.deviceId === deviceId ||
     (Boolean(sessionToken) && safeEqualStrings(existing.sessionToken, sessionToken || '')) ||
-    Boolean(getValidSession(req));
+    hasAdmin;
   if (!isOwner) {
     res.status(403).json({ ok: false, error: 'Tidak berhak melepas sesi perangkat lain.' });
     return;
   }
-  if (!loginId || existing.loginId === loginId || isOwner) {
+  if (hasAdmin || !loginId || existing.loginId === loginId) {
     delete activeSessionsStore.sessions[accountKey];
     saveActiveSessionsStore(activeSessionsStore);
   }
   const list = getPublicActiveSessionsList();
   broadcastSseEvent('sessions', { activeSessions: list });
   res.json({ ok: true, activeSessions: list });
+});
+
+const requestLogoutSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  position: z.string().trim().max(80).optional(),
+  deviceLabel: z.string().trim().max(120).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+const unlockRequestRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+// Rate-limited endpoint allowing a locked-out employee to ask Admin/Manager to release their old session
+app.post('/api/session/request-logout', (req: Request, res: Response) => {
+  const clientIp = getClientIp(req);
+  if (!checkRateLimit(unlockRequestRateLimitMap, `req-logout:${clientIp}`, 10, 15 * 60 * 1000)) {
+    res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak permintaan dalam waktu singkat. Tunggu beberapa menit.',
+    });
+    return;
+  }
+  const parsed = requestLogoutSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Nama akun tidak valid.' });
+    return;
+  }
+  const accountKey = normalizeAccountKey(parsed.data.name);
+  const existingSess = activeSessionsStore.sessions[accountKey];
+  const targetName = existingSess?.userName || parsed.data.name;
+  const nowIso = new Date().toISOString();
+
+  // Deduplicate if there is already a pending unlock request for the same employee
+  const alreadyPending = (liveStore.state.adminRequests || []).find(
+    (r) =>
+      r.status === 'Menunggu Admin' &&
+      r.actionKind === 'keluarkan_akun' &&
+      normalizeAccountKey(String(r.targetEmployeeName || '')) === accountKey
+  );
+  if (alreadyPending) {
+    res.json({
+      ok: true,
+      message: 'Permintaan sebelumnya masih menunggu tindakan Admin/Manager.',
+    });
+    return;
+  }
+
+  const reqItem: Record<string, unknown> = {
+    id: `REQ-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    createdAt: nowIso,
+    requesterName: targetName,
+    requesterPosition: parsed.data.position || existingSess?.position || 'Karyawan',
+    requestType: 'akun',
+    actionKind: 'keluarkan_akun',
+    targetEmployeeName: targetName,
+    targetRole: existingSess?.position || parsed.data.position || 'Karyawan',
+    reason:
+      parsed.data.reason ||
+      `Meminta Admin mengeluarkan akun dari perangkat lama${
+        existingSess ? ` (${existingSess.deviceLabel} · ${makeDeviceTag(existingSess.deviceId)})` : ''
+      } agar bisa login dari ${parsed.data.deviceLabel || 'perangkat baru'}.`,
+    status: 'Menunggu Admin',
+    syncStatus: 'pending',
+  };
+
+  const auditEntry: Record<string, unknown> = {
+    id: `AUD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    date: nowIso,
+    role: 'kasir',
+    action: 'Permintaan Keluarkan Akun',
+    refId: String(reqItem.id),
+    detail: `${targetName} meminta Admin/Manager mengeluarkan sesi perangkat lama.`,
+    userName: targetName,
+    userPosition: String(reqItem.requesterPosition),
+    syncStatus: 'pending',
+  };
+
+  liveStore.state.adminRequests = [reqItem, ...(liveStore.state.adminRequests || [])].slice(0, 500);
+  liveStore.state.auditLogs = [auditEntry, ...(liveStore.state.auditLogs || [])].slice(0, 3000);
+  liveStore.version += 1;
+  liveStore.updatedAt = nowIso;
+  liveStore.initialized = true;
+  saveLiveStore(liveStore);
+
+  broadcastSseEvent('update', {
+    serverBootId: LIVE_SERVER_BOOT_ID,
+    version: liveStore.version,
+    updatedAt: liveStore.updatedAt,
+    action: 'admin-request',
+    summary: `${targetName} meminta keluarkan akun dari perangkat lama`,
+    actor: { name: targetName, position: String(reqItem.requesterPosition), shift: '-' },
+    delta: {
+      adminRequests: [reqItem],
+      auditLogs: [auditEntry],
+    },
+    activeSessions: getPublicActiveSessionsList(),
+  });
+
+  res.json({
+    ok: true,
+    message: 'Permintaan terkirim ke Admin/Manager. Silakan tunggu beberapa saat lalu coba login kembali.',
+  });
 });
 
 app.post('/api/admin/sessions/force-logout', requireAdmin, (req: Request, res: Response) => {
@@ -3094,25 +3224,25 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   // Merge incremental changes idempotently
   const trxMerge = mergeArrayById(liveStore.state.transactions, inc.transactions, {
     sortNewest: true,
-    maxItems: 1000,
+    maxItems: 3000,
   });
   const subMerge = mergeArrayById(liveStore.state.subsidyRecords, inc.subsidyRecords, {
     sortNewest: true,
-    maxItems: 1000,
+    maxItems: 2000,
     maxPhotosToKeep: 30,
   });
   const attMerge = mergeArrayById(liveStore.state.attendance, inc.attendance, {
     sortNewest: true,
-    maxItems: 500,
+    maxItems: 1500,
     maxPhotosToKeep: 40,
   });
   const stkMerge = mergeArrayById(liveStore.state.stockLogs, inc.stockLogs, {
     sortNewest: true,
-    maxItems: 1000,
+    maxItems: 2000,
   });
   const grcMerge = mergeArrayById(liveStore.state.goodsReceipts, inc.goodsReceipts, {
     sortNewest: true,
-    maxItems: 300,
+    maxItems: 600,
   });
   const srpMerge = mergeArrayById(liveStore.state.sarpras, inc.sarpras, {
     tombstones: sarprasTombstones,
@@ -3126,26 +3256,26 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   });
   const vlgMerge = mergeArrayById(liveStore.state.vehicleLogs, inc.vehicleLogs, {
     sortNewest: true,
-    maxItems: 1000,
+    maxItems: 2000,
     maxPhotosToKeep: 40,
   });
   const shfMerge = mergeArrayById(liveStore.state.shifts, inc.shifts, {
     sortNewest: true,
-    maxItems: 300,
+    maxItems: 600,
     maxPhotosToKeep: 25,
   });
   const lgnMerge = mergeArrayById(liveStore.state.loginLogs, inc.loginLogs, {
     sortNewest: true,
-    maxItems: 500,
+    maxItems: 1500,
     maxPhotosToKeep: 40,
   });
   const cshMerge = mergeArrayById(liveStore.state.cashLogs, inc.cashLogs, {
     sortNewest: true,
-    maxItems: 1000,
+    maxItems: 2000,
   });
   const audMerge = mergeArrayById(liveStore.state.auditLogs, inc.auditLogs, {
     sortNewest: true,
-    maxItems: 2000,
+    maxItems: 3000,
   });
   const arsMerge = mergeArrayById(liveStore.state.reportArchives, inc.reportArchives, {
     sortNewest: true,
@@ -3228,16 +3358,37 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       const pid = String(p.id || '');
       if (pid && changedSet.has(pid)) {
         const existing = prodMap.get(pid) || {};
-        const nextProd: Record<string, unknown> = { ...existing, ...p };
-        if (!hasAdminSession) {
-          if (existing.buyPrice !== undefined) nextProd.buyPrice = existing.buyPrice;
-          if (existing.sellPrice !== undefined) nextProd.sellPrice = existing.sellPrice;
-        } else {
-          if (p.buyPrice !== undefined && Number.isFinite(Number(p.buyPrice))) {
-            nextProd.buyPrice = Math.max(0, Math.round(Number(p.buyPrice)));
+        let nextProd: Record<string, unknown>;
+        if (action === 'price-update') {
+          nextProd = { ...existing, syncStatus: p.syncStatus || existing.syncStatus || 'pending' };
+          if (hasAdminSession) {
+            if (p.buyPrice !== undefined && Number.isFinite(Number(p.buyPrice))) {
+              nextProd.buyPrice = Math.max(0, Math.round(Number(p.buyPrice)));
+            }
+            if (p.sellPrice !== undefined && Number.isFinite(Number(p.sellPrice))) {
+              nextProd.sellPrice = Math.max(0, Math.round(Number(p.sellPrice)));
+            }
           }
-          if (p.sellPrice !== undefined && Number.isFinite(Number(p.sellPrice))) {
-            nextProd.sellPrice = Math.max(0, Math.round(Number(p.sellPrice)));
+        } else {
+          nextProd = { ...existing, ...p };
+          // Preserve delta-merged stock for non-Opname stock updates so concurrent POS sales are never clobbered
+          const hasExistingStock = existing.stock !== undefined;
+          const isOpnameForProduct = stkMerge.newlyAdded.some(
+            (s) => String(s.productId || '') === pid && s.type === 'Opname'
+          );
+          if (action === 'stock' && hasExistingStock && !isOpnameForProduct) {
+            nextProd.stock = existing.stock;
+          }
+          if (!hasAdminSession) {
+            if (existing.buyPrice !== undefined) nextProd.buyPrice = existing.buyPrice;
+            if (existing.sellPrice !== undefined) nextProd.sellPrice = existing.sellPrice;
+          } else {
+            if (p.buyPrice !== undefined && Number.isFinite(Number(p.buyPrice))) {
+              nextProd.buyPrice = Math.max(0, Math.round(Number(p.buyPrice)));
+            }
+            if (p.sellPrice !== undefined && Number.isFinite(Number(p.sellPrice))) {
+              nextProd.sellPrice = Math.max(0, Math.round(Number(p.sellPrice)));
+            }
           }
         }
         prodMap.set(pid, nextProd);
@@ -3335,7 +3486,8 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       liveStore.state.activeShift = incSh;
     } else if (String(curSh.id || '') === String(incSh.id || '')) {
       liveStore.state.activeShift = mergeRecordItem(curSh, incSh);
-    } else {
+    } else if (hasAdminSession) {
+      // Only authenticated Admin can replace a different still-open shift directly
       const curMs = new Date(String(curSh.openedAt || '')).getTime() || 0;
       const incMs = new Date(String(incSh.openedAt || '')).getTime() || 0;
       if (incMs >= curMs) {

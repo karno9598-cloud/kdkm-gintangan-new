@@ -378,6 +378,7 @@ export default function App() {
   });
   const [reportExportStatusLoaded, setReportExportStatusLoaded] = useState(false);
   const [autoExportRunning, setAutoExportRunning] = useState(false);
+  const [shiftLogoutPromptOpen, setShiftLogoutPromptOpen] = useState(false);
 
   const isAdminAuthenticated = Boolean(adminToken) && role === 'admin';
   const permissions = useMemo(
@@ -3218,6 +3219,18 @@ export default function App() {
         };
         updatedAttendance = [rec, ...updatedAttendance];
         createdAttendance.push(rec);
+      } else if (targetReq.actionKind === 'keluarkan_akun' && adminTokenRef.current) {
+        const key = normalizeAccountKey(targetReq.targetEmployeeName);
+        void adminForceLogoutAccount({
+          accountKey: key,
+          reason: adminNote?.trim() || 'Disetujui dari permintaan keluarkan akun.',
+          adminToken: adminTokenRef.current,
+        }).then((res) => {
+          if (res.ok && Array.isArray(res.activeSessions)) {
+            setActiveSessions(res.activeSessions);
+            notify(`Sesi perangkat lama ${targetReq.targetEmployeeName} berhasil dikeluarkan.`, 'success');
+          }
+        });
       }
     }
 
@@ -3874,6 +3887,14 @@ export default function App() {
 
   const handleOpenShift = (payload: OpenShiftPayload) => {
     if (readOnly) return;
+    const existingShift = stateRef.current.activeShift;
+    if (existingShift && !isAdminAuthenticated) {
+      notify(
+        `Shift milik ${existingShift.openedBy || 'karyawan lain'} masih terbuka. Tutup shift tersebut terlebih dahulu (atau hubungi Admin) sebelum membuka shift baru.`,
+        'error'
+      );
+      return;
+    }
     const id = genIdempotencyKey('OPN');
     const openedAt = new Date().toISOString();
     const note = (payload.catatanPenting || payload.catatan || '').trim();
@@ -4857,6 +4878,15 @@ export default function App() {
 
       stateRef.current = nextSnapshot;
       setState(nextSnapshot);
+      const checkoutSessionToken = sessionTokenRef.current;
+      sessionTokenRef.current = '';
+      saveDeviceSession(null);
+      void releaseAccountSession({
+        name: payload.name,
+        deviceId: deviceIdRef.current,
+        sessionToken: checkoutSessionToken || undefined,
+        adminToken: adminTokenRef.current,
+      });
 
       const willSyncCloud = Boolean(gasConfigRef.current.url && navigator.onLine);
       const workDayCount = countEmployeeWorkDays(
@@ -5010,7 +5040,7 @@ export default function App() {
 
     let nextActiveShift = stateRef.current.activeShift;
     let openedShiftId = '';
-    if (payload.openShiftNow && normalizedPos !== 'Driver') {
+    if (payload.openShiftNow && normalizedPos !== 'Driver' && !stateRef.current.activeShift) {
       openedShiftId = genIdempotencyKey('OPN');
       const note = (payload.catatanPenting || '').trim();
       nextActiveShift = {
@@ -5166,10 +5196,8 @@ export default function App() {
 
   const handlePortalLogout = (options?: { presetCheckOut?: boolean }) => {
     if (mustCloseShiftToExit) {
-      setActiveTab('close-shift');
       setMobileMenuOpen(false);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      notify('Shift masih aktif. Selesaikan Close Shift terlebih dahulu untuk keluar dari akun.', 'warning');
+      setShiftLogoutPromptOpen(true);
       return;
     }
     const activeLogin = stateRef.current.activeLogin;
@@ -5241,6 +5269,68 @@ export default function App() {
     );
   };
 
+  // Auto-logout idle non-Admin sessions without an open shift (45m) & remind open-shift holders (2h)
+  const lastActivityRef = useRef<number>(Date.now());
+  const idleReminderSentRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (!state.activeLogin) return;
+    lastActivityRef.current = Date.now();
+    idleReminderSentRef.current = false;
+
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+      idleReminderSentRef.current = false;
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, markActive, { passive: true });
+    }
+    const timer = setInterval(() => {
+      const login = stateRef.current.activeLogin;
+      if (!login) return;
+      const idleMs = Date.now() - lastActivityRef.current;
+      const holdsOpenShift = Boolean(
+        stateRef.current.activeShift &&
+          normalizeAccountKey(stateRef.current.activeShift.openedBy || '') ===
+            normalizeAccountKey(login.name)
+      );
+      if (holdsOpenShift) {
+        if (idleMs >= 2 * 60 * 60 * 1000 && !idleReminderSentRef.current) {
+          idleReminderSentRef.current = true;
+          notify(
+            'Pengingat: Shift Anda masih terbuka dan tidak ada aktivitas 2 jam. Jika sudah selesai bertugas, silakan Close Shift.',
+            'warning'
+          );
+        }
+        return;
+      }
+      if (!isAdminAuthenticated && idleMs >= 45 * 60 * 1000) {
+        const prevToken = sessionTokenRef.current;
+        void releaseAccountSession({
+          name: login.name,
+          deviceId: deviceIdRef.current,
+          sessionToken: prevToken || undefined,
+          loginId: login.id,
+          adminToken: adminTokenRef.current,
+        });
+        clearLocalSessionAfterForceEvent(
+          'Sesi ditutup otomatis karena tidak ada aktivitas selama 45 menit. Silakan login kembali bila diperlukan.'
+        );
+      }
+    }, 60 * 1000);
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, markActive);
+      }
+      clearInterval(timer);
+    };
+  }, [state.activeLogin, isAdminAuthenticated, clearLocalSessionAfterForceEvent, notify]);
+
   const toastLayer = (
     <div className="fixed top-4 right-4 z-[70] flex flex-col gap-2 max-w-xs w-[calc(100%-2rem)] pointer-events-none">
       {toasts.map((t) => (
@@ -5309,6 +5399,47 @@ export default function App() {
         onNotify={notify}
       />
 
+      {shiftLogoutPromptOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shift-logout-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xl">
+            <div className="space-y-1.5">
+              <h3 id="shift-logout-title" className="text-base font-bold text-slate-900">
+                Shift Anda Masih Terbuka
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Agar uang kas dan laporan pergantian shift tetap rapi dan tidak tertukar, silakan
+                selesaikan <strong>Close Shift</strong> terlebih dahulu sebelum keluar dari akun.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShiftLogoutPromptOpen(false);
+                  setActiveTab('close-shift');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="flex-1 min-h-[42px] rounded-xl bg-red-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-900"
+              >
+                Tutup Shift Sekarang
+              </button>
+              <button
+                type="button"
+                onClick={() => setShiftLogoutPromptOpen(false)}
+                className="flex-1 min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Kembali Bekerja
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Thermal print container (React rendered — zero innerHTML) */}
       <div id="print-root" className="hidden">
         <pre className="whitespace-pre-wrap m-0">{printContent}</pre>
@@ -5330,8 +5461,10 @@ export default function App() {
           defaultName={portalDefaultName || lastName}
           defaultAttendanceType={portalDefaultMode}
           employees={state.employees || []}
+          attendance={state.attendance}
           cloudConfigured={Boolean(gasConfig.url)}
           hasActiveShift={Boolean(state.activeShift)}
+          activeShiftOwner={state.activeShift?.openedBy || ''}
           lastCloseShiftNote={
             lastCloseWithNote
               ? {

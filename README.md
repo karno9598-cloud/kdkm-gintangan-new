@@ -69,4 +69,23 @@ Aplikasi web dan PWA (Progressive Web App) terintegrasi yang dirancang khusus un
 
 ---
 
+## 📘 Dokumentasi Aturan & Alur Pengguna
+
+Seluruh aturan peran, alur harian 5 langkah, kebijakan 1 akun 1 perangkat, prosedur *Minta Admin Keluarkan Akun*, pengamanan shift/stok, serta riwayat pembaruan terbaru tersusun rapi di:
+
+- **[PANDUAN_ATURAN_DAN_ALUR.md](./PANDUAN_ATURAN_DAN_ALUR.md)** — Panduan lengkap aturan & alur operasional pengguna KDKMP Desa Gintangan.
+
+---
+
+## 🔄 Pembaruan Terbaru
+
+- **Panduan Harian (Mode Mudah), Serah Terima Shift & Deteksi Anomali Admin** di Dashboard.
+- **Tombol "Minta Admin Keluarkan Akun"** di layar login terkunci, **Auto-Logout Idle** (45 menit non-Admin / pengingat 2 jam pemegang shift / pembersihan sesi >12 jam), **Peringatan Absen Ganda**, dan **Peringatan Lupa Close Shift**.
+- **Perbaikan Anti-Bentrok 30 Hari** untuk penggunaan bersamaan & bergantian (stok/harga terpisah atomik, shift aktif tidak tertimpa, sesi dilepas saat Absen Pulang, dan perlindungan multi-tab).
+- **Perluasan Kapasitas Riwayat Langsung** hingga 3.000 transaksi, 1.500 absensi, 1.500 log login, 2.000 mutasi stok/subsidi/kas/kendaraan, dan 3.000 audit log.
+- **Ubah Harga Barang khusus Admin/Manager** dengan hitung margin otomatis & sinkronisasi POS langsung.
+- **Edit Lokasi Geolocation Watermark** pada kamera live maupun unggah foto galeri untuk semua posisi.
+
+---
+
 *Dikembangkan untuk mendukung digitalisasi dan transparansi operasional Koperasi Desa Merah Putih (KDKMP) Desa Gintangan, Banyuwangi.*

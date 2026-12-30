@@ -199,14 +199,15 @@ export interface AttendanceRecord {
 }
 
 export type ScheduleSwapScope = 'harian' | 'pola';
-export type AdminRequestType = 'karyawan' | 'jadwal' | 'absensi';
+export type AdminRequestType = 'karyawan' | 'jadwal' | 'absensi' | 'akun';
 export type AdminRequestActionKind =
   | 'tambah_karyawan'
   | 'ubah_karyawan'
   | 'ubah_jadwal'
   | 'tukar_jadwal'
   | 'koreksi_absensi'
-  | 'permintaan_data';
+  | 'permintaan_data'
+  | 'keluarkan_akun';
 export type AdminRequestStatus = 'Menunggu Admin' | 'Disetujui' | 'Ditolak';
 
 export interface AdminRequest {

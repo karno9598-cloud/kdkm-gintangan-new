@@ -2,13 +2,17 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
+  ClipboardList,
   CloudUpload,
   Download,
   FileSpreadsheet,
   FolderArchive,
   MapPin,
+  Package,
   PlayCircle,
   Radio,
   StickyNote,
@@ -150,6 +154,109 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const scheduledMasukList = todayScheduleRoster.filter((r) => r.schedule.status === 'Masuk');
   const scheduledOffList = todayScheduleRoster.filter((r) => r.schedule.status === 'Off');
 
+  const [showEasyGuide, setShowEasyGuide] = useState<boolean>(!isAdmin);
+  const lowStockItems = useMemo(
+    () => state.products.filter((p) => safeNum(p.stock) <= safeNum(p.minStock)).slice(0, 5),
+    [state.products]
+  );
+  const lastClosedShift = state.shifts[0] || null;
+  const activeLoginTodayMasuk = useMemo(() => {
+    const loginName = (state.activeLogin?.name || '').trim().toLowerCase();
+    if (!loginName) return false;
+    return state.attendance.some(
+      (a) =>
+        a.employeeName.trim().toLowerCase() === loginName &&
+        (a.status === 'Masuk' || a.status === 'Hadir') &&
+        Boolean(a.timestampISO) &&
+        getWibDateKey(a.timestampISO) === todayWibKey
+    );
+  }, [state.activeLogin?.name, state.attendance, todayWibKey]);
+  const activeLoginHasActivity = useMemo(() => {
+    const loginName = (state.activeLogin?.name || '').trim().toLowerCase();
+    if (!loginName) return false;
+    return (
+      state.transactions.some((t) => (t.cashier || '').trim().toLowerCase() === loginName) ||
+      state.auditLogs.some(
+        (a) =>
+          (a.userName || '').trim().toLowerCase() === loginName &&
+          Boolean(a.date) &&
+          getWibDateKey(a.date) === todayWibKey &&
+          !a.action.toLowerCase().includes('login')
+      )
+    );
+  }, [state.activeLogin?.name, state.auditLogs, state.transactions, todayWibKey]);
+
+  const adminAnomalies = useMemo(() => {
+    if (!isAdmin) return [] as Array<{ id: string; level: 'high' | 'medium'; title: string; detail: string; actionLabel?: string; onAction?: () => void }>;
+    const items: Array<{ id: string; level: 'high' | 'medium'; title: string; detail: string; actionLabel?: string; onAction?: () => void }> = [];
+    const nowMs = Date.now();
+
+    if (activeShift?.openedAt) {
+      const openHours = (nowMs - new Date(activeShift.openedAt).getTime()) / (60 * 60 * 1000);
+      if (Number.isFinite(openHours) && openHours >= 10) {
+        items.push({
+          id: 'shift-too-long',
+          level: 'high',
+          title: `Shift terbuka terlalu lama (${Math.floor(openHours)} jam)`,
+          detail: `Shift milik ${activeShift.openedBy} belum ditutup sejak ${formatDateTimeID(activeShift.openedAt)}.`,
+          actionLabel: 'Periksa Shift',
+          onAction: () => onNavigate('close-shift'),
+        });
+      }
+    }
+
+    if (lastClosedShift && Math.abs(safeNum(lastClosedShift.diff)) >= 10000) {
+      items.push({
+        id: 'shift-cash-diff',
+        level: 'high',
+        title: `Selisih kas besar pada tutup shift terakhir (${formatRp(lastClosedShift.diff)})`,
+        detail: `${lastClosedShift.cashier} · ${formatDateTimeID(lastClosedShift.date)}`,
+        actionLabel: 'Lihat Keuangan',
+        onAction: () => onNavigate('keuangan'),
+      });
+    }
+
+    const pendingUnlockReqs = (state.adminRequests || []).filter(
+      (r) => r.status === 'Menunggu Admin' && r.actionKind === 'keluarkan_akun'
+    );
+    if (pendingUnlockReqs.length > 0) {
+      items.push({
+        id: 'unlock-requests',
+        level: 'high',
+        title: `${pendingUnlockReqs.length} permintaan keluarkan akun menunggu Admin`,
+        detail: pendingUnlockReqs.map((r) => r.targetEmployeeName).join(', '),
+        actionLabel: 'Tindak Lanjuti',
+        onAction: () => (onOpenRequests ? onOpenRequests() : onNavigate('absensi')),
+      });
+    }
+
+    const overdueCheckOuts = todayScheduleRoster.filter((row) => {
+      if (row.presence !== 'masuk_hadir') return false;
+      const lastMasuk = state.attendance.find(
+        (a) =>
+          a.employeeName.trim().toLowerCase() === row.employee.name.trim().toLowerCase() &&
+          (a.status === 'Masuk' || a.status === 'Hadir') &&
+          Boolean(a.timestampISO) &&
+          getWibDateKey(a.timestampISO) === todayWibKey
+      );
+      if (!lastMasuk?.timestampISO) return false;
+      const hrs = (nowMs - new Date(lastMasuk.timestampISO).getTime()) / (60 * 60 * 1000);
+      return Number.isFinite(hrs) && hrs >= 10;
+    });
+    if (overdueCheckOuts.length > 0) {
+      items.push({
+        id: 'overdue-checkout',
+        level: 'medium',
+        title: `${overdueCheckOuts.length} karyawan belum Absen Pulang (>10 jam)`,
+        detail: overdueCheckOuts.map((r) => r.employee.name).join(', '),
+        actionLabel: 'Cek Absensi',
+        onAction: () => onNavigate('absensi'),
+      });
+    }
+
+    return items;
+  }, [activeShift, isAdmin, lastClosedShift, onNavigate, onOpenRequests, state.adminRequests, state.attendance, todayScheduleRoster, todayWibKey]);
+
   const stats: Array<{
     label: string;
     value: string;
@@ -280,6 +387,220 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Panduan Harian Sederhana (Mode Mudah untuk karyawan baru/gaptek) */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowEasyGuide((v) => !v)}
+          className="w-full px-5 py-3.5 sm:px-6 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <ClipboardList className="w-4 h-4 text-emerald-700 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900 truncate">
+              Panduan Harian (Mode Mudah)
+            </h3>
+            <span className="hidden sm:inline text-xs text-slate-500">
+              · Ikuti langkah 1 sampai 5 agar tidak salah urutan
+            </span>
+          </div>
+          <span className="text-xs font-semibold text-slate-600 shrink-0">
+            {showEasyGuide ? 'Sembunyikan' : 'Tampilkan'}
+          </span>
+        </button>
+        {showEasyGuide && (
+          <div className="px-5 pb-4 sm:px-6 pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {[
+              {
+                step: 1,
+                title: 'Absen Masuk',
+                desc: activeLoginTodayMasuk ? 'Sudah tercatat hari ini' : 'Dilakukan saat login',
+                done: activeLoginTodayMasuk,
+                onClick: undefined,
+              },
+              {
+                step: 2,
+                title: 'Buka Shift',
+                desc: activeShift ? `Aktif: ${activeShift.openedBy}` : 'Catat modal awal kas',
+                done: Boolean(activeShift),
+                onClick: canShift ? () => onNavigate('open-shift') : undefined,
+              },
+              {
+                step: 3,
+                title: 'Tugas / Kasir',
+                desc: activeLoginHasActivity ? 'Aktivitas hari ini berjalan' : 'POS, gudang, atau lainnya',
+                done: activeLoginHasActivity,
+                onClick: canPos ? () => onNavigate('pos') : canGudang ? () => onNavigate('gudang') : undefined,
+              },
+              {
+                step: 4,
+                title: 'Tutup Shift',
+                desc: activeShift ? 'Wajib sebelum pulang' : 'Siap / sudah selesai',
+                done: !activeShift && Boolean(lastClosedShift),
+                onClick: canShift ? () => onNavigate('close-shift') : undefined,
+              },
+              {
+                step: 5,
+                title: 'Absen Pulang',
+                desc: 'Pilih Absen Pulang di portal',
+                done: false,
+                onClick: undefined,
+              },
+            ].map((item) => {
+              const cardInner = (
+                <div className="flex items-start gap-2.5">
+                  <div
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                      item.done
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-slate-100 text-slate-700 border border-slate-200'
+                    }`}
+                  >
+                    {item.done ? <CheckCircle2 className="w-3.5 h-3.5" /> : item.step}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">{item.title}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{item.desc}</p>
+                  </div>
+                </div>
+              );
+              if (item.onClick) {
+                return (
+                  <button
+                    key={item.step}
+                    type="button"
+                    onClick={item.onClick}
+                    className={`text-left rounded-xl border p-3 transition-colors hover:bg-slate-50 ${
+                      item.done
+                        ? 'border-emerald-200 bg-emerald-50/40'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    {cardInner}
+                  </button>
+                );
+              }
+              return (
+                <div
+                  key={item.step}
+                  className={`rounded-xl border p-3 ${
+                    item.done
+                      ? 'border-emerald-200 bg-emerald-50/40'
+                      : 'border-slate-200 bg-slate-50/40'
+                  }`}
+                >
+                  {cardInner}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Peringatan Anomali Otomatis (Khusus Admin / Manager) */}
+      {isAdmin && adminAnomalies.length > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 overflow-hidden">
+          <div className="px-5 py-3 sm:px-6 border-b border-amber-200/80 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0" />
+            <h3 className="text-sm font-semibold text-amber-950">
+              Peringatan Anomali Otomatis ({adminAnomalies.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-amber-200/70">
+            {adminAnomalies.map((an) => (
+              <div
+                key={an.id}
+                className="px-5 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <p
+                    className={`text-xs font-bold ${
+                      an.level === 'high' ? 'text-red-800' : 'text-amber-900'
+                    }`}
+                  >
+                    {an.title}
+                  </p>
+                  <p className="text-xs text-amber-900/90 mt-0.5 break-words">{an.detail}</p>
+                </div>
+                {an.actionLabel && an.onAction && (
+                  <button
+                    type="button"
+                    onClick={an.onAction}
+                    className="min-h-[34px] rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                  >
+                    {an.actionLabel}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Ringkasan Serah Terima Shift & Stok Menipis */}
+      {(canShift || canGudang) && (
+        <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+          <div className="px-5 py-3.5 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Package className="w-4 h-4 text-slate-500 shrink-0" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                Ringkasan Serah Terima Shift
+              </h3>
+            </div>
+            {canGudang && lowStockCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('gudang')}
+                className="text-xs font-semibold text-amber-800 hover:text-amber-900 whitespace-nowrap"
+              >
+                Cek {lowStockCount} barang menipis
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100 text-xs">
+            <div className="px-5 py-3.5 sm:px-6 space-y-1.5">
+              <p className="font-semibold text-slate-800">Status Kas &amp; Shift Terakhir</p>
+              {lastClosedShift ? (
+                <>
+                  <p className="text-slate-700 tabular-nums">
+                    Fisik terakhir: <strong>{formatRp(lastClosedShift.fisik)}</strong> · Selisih:{' '}
+                    <strong
+                      className={
+                        safeNum(lastClosedShift.diff) === 0
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                      }
+                    >
+                      {formatRp(lastClosedShift.diff)}
+                    </strong>
+                  </p>
+                  <p className="text-slate-500">
+                    Oleh {lastClosedShift.cashier} · {formatDateTimeID(lastClosedShift.date)}
+                  </p>
+                </>
+              ) : (
+                <p className="text-slate-400">Belum ada tutup shift sebelumnya tercatat.</p>
+              )}
+            </div>
+            <div className="px-5 py-3.5 sm:px-6 space-y-1.5">
+              <p className="font-semibold text-slate-800">
+                Stok Menipis ({lowStockCount})
+              </p>
+              {lowStockItems.length === 0 ? (
+                <p className="text-emerald-700 font-medium">Semua stok barang di atas batas minimum.</p>
+              ) : (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-slate-700">
+                  {lowStockItems.map((p) => (
+                    <span key={p.id} className="tabular-nums">
+                      <strong>{p.name}</strong>: {p.stock} {p.unit}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </section>
       )}
