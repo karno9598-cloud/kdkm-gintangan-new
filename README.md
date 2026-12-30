@@ -71,13 +71,16 @@ Aplikasi web dan PWA (Progressive Web App) terintegrasi yang dirancang khusus un
 
 ## 📘 Dokumentasi Aturan & Alur Pengguna
 
-Seluruh aturan peran, alur harian 5 langkah, kebijakan 1 akun 1 perangkat, prosedur *Minta Admin Keluarkan Akun*, pengamanan shift/stok, serta riwayat pembaruan terbaru tersusun rapi di:
+Seluruh aturan peran, alur harian 5 langkah, SOP rinci langkah demi langkah, kebijakan 1 akun 1 perangkat, serta riwayat pembaruan terbaru tersusun rapi di:
 
-- **[PANDUAN_ATURAN_DAN_ALUR.md](./PANDUAN_ATURAN_DAN_ALUR.md)** — Panduan lengkap aturan & alur operasional pengguna KDKMP Desa Gintangan.
+- **[SOP_RINCIAN_ALUR_PENTING.md](./SOP_RINCIAN_ALUR_PENTING.md)** — Rincian langkah demi langkah alur penting (ubah harga barang, edit lokasi GPS, login/shift termasuk Driver, akun terkunci, POS/subsidi/gudang, berbagi WA/Telegram, laporan otomatis, & solusi cepat kendala).
+- **[PANDUAN_ATURAN_DAN_ALUR.md](./PANDUAN_ATURAN_DAN_ALUR.md)** — Ringkasan aturan peran, keamanan sesi, dan riwayat pembaruan aplikasi.
 
 ---
 
 ## 🔄 Pembaruan Terbaru
+
+- **Akses Penuh Shift untuk Driver:** Driver kini ikut absensi, **Login Open Shift**, dan **Close Shift**.
 
 - **Panduan Harian (Mode Mudah), Serah Terima Shift & Deteksi Anomali Admin** di Dashboard.
 - **Tombol "Minta Admin Keluarkan Akun"** di layar login terkunci, **Auto-Logout Idle** (45 menit non-Admin / pengingat 2 jam pemegang shift / pembersihan sesi >12 jam), **Peringatan Absen Ganda**, dan **Peringatan Lupa Close Shift**.

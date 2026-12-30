@@ -3,6 +3,8 @@
 
 Dokumen ini merangkum seluruh **aturan main**, **hak akses per peran**, **alur harian pengguna**, serta **pembaruan terbaru** agar operasional koperasi berjalan tertib, efisien, aman, dan tanpa tumpang tindih — baik untuk penggunaan **bersamaan** maupun **bergantian (rotasi shift)** di **Android, iOS, dan Windows PC/Laptop**.
 
+> Untuk panduan langkah demi langkah setiap alur penting (misal tata cara mengubah harga barang, edit lokasi watermark GPS, penanganan akun terkunci, Close Shift 4 foto WA, laporan otomatis, dan solusi kendala lapangan), baca **[SOP_RINCIAN_ALUR_PENTING.md](./SOP_RINCIAN_ALUR_PENTING.md)**.
+
 ---
 
 ## 1. Peran & Hak Akses Pengguna
