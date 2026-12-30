@@ -19,7 +19,18 @@
 
 ## B. Riwayat Pembaruan Terbaru
 
-### Terbaru · Pemisahan Serah Terima Shift Pagi (Manual) & Close Shift 17:00 WIB
+### Terbaru · Optimasi Skala 1 Tahun & Pembersihan Riwayat/Cache
+- Validasi simulasi penuh **365 hari** (semua posisi termasuk **Driver** & karyawan gaptek, aplikasi + Spreadsheet + Google Drive) dengan hasil 0 salah jalur, 0 error rumus, dan 0 foto tanpa keterangan.
+- Optimasi skrip **`Code.gs v9.0`**: penyimpanan permanen `PropertiesService` dibatasi hanya **11 folder utama** (mencegah batas 500 KB di pemakaian 1 tahun+), serta pemformatan ulang Spreadsheet dilakukan **1x per sheet per sinkronisasi** untuk mencegah lambat/timeout.
+- Penyelarasan batas riwayat saat **force logout / tutup shift paksa** di server menjadi **600 shift** dan **3.000 audit**.
+- Pembersihan riwayat operasional, cache browser, sesi aktif, dan antrean offline (`cleanLaunchV2`) dengan seluruh fitur terbaru & data utama tetap utuh.
+
+### Penataan Spreadsheet & Google Drive v9.0
+- Skrip **`Code.gs v9.0`** memperbarui penataan Google Spreadsheet dengan **variasi warna per bidang**, **pewarnaan status otomatis** (Hijau/Biru/Kuning/Merah), **catatan keterangan pada judul kolom**, sheet baru **`Panduan_Sheet_dan_Drive`**, serta rumus KPI dinamis di **`Ringkasan_Eksekutif`** (termasuk perbaikan akurasi kolom Subsidi & Simpan Pinjam).
+- Penambahan kolom operasional terbaru: **Jenis_Penutupan** & **Nama_Shift** (`Open_Shift`, `Tutup_Shift`), **Status_Selisih** & **Keterangan_Foto**, **Margin_Rp** / **Margin_Persen** / **Status_Stok** (`Stok_Barang_Gudang`), dan **Label_Aksi** (`Request_Admin`).
+- Penataan **Google Drive** menambahkan **deskripsi folder utama**, **metadata keterangan otomatis pada setiap foto** (kategori, petugas, waktu WIB, shift, ID, keterangan, lokasi), serta penamaan folder/file shift yang mencantumkan **`OPEN`/`CLOSE` + Nama Shift + Petugas**.
+
+### Pemisahan Serah Terima Shift Pagi (Manual) & Close Shift 17:00 WIB
 - **Close Shift lengkap (dengan upload foto & berbagi 4 foto WA terpisah)** kini **khusus** untuk shift yang pulang jam **17:00 WIB** (`Shift Siang`, `Shift Siang 8J`, `Shift Full`).
 - **Shift Pagi** (`Shift Pagi`, `Shift Pagi 8J`) kini menggunakan **Serah Terima Shift Pagi (Manual · Tanpa Upload Foto)**: cukup mengisi uang fisik terakhir di laci, data transaksi tunai, QRIS, transfer bank, dan catatan untuk shift berikutnya di hari yang sama.
 - Data serah terima Shift Pagi otomatis tersinkron ke **Dashboard (Ringkasan Serah Terima Shift)**, **bagian atas formulir Close Shift Shift Siang**, dan **Riwayat Close Shift** tanpa memicu popup 4 foto WA maupun laporan foto Telegram.

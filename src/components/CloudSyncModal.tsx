@@ -94,7 +94,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
   const handleCopyCode = async () => {
     const ok = await copyToClipboard(gasCode);
-    onNotify(ok ? 'Kode Code.gs v8.0 berhasil disalin.' : 'Gagal menyalin kode.', ok ? 'success' : 'error');
+    onNotify(ok ? 'Kode Code.gs v9.0 berhasil disalin.' : 'Gagal menyalin kode.', ok ? 'success' : 'error');
   };
 
   return (
@@ -272,7 +272,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   Buka Google Sheets milik akun pusat koperasi → <strong>Ekstensi → Apps Script</strong>.
                 </li>
                 <li>
-                  Tempel kode <strong>Code.gs v8.0</strong> di bawah, lalu <strong>Terapkan → Deployment baru → Aplikasi web</strong> (Jalankan sebagai: <strong>Saya</strong>, Akses: <strong>Siapa saja</strong>).
+                  Tempel kode <strong>Code.gs v9.0</strong> di bawah, lalu <strong>Terapkan → Deployment baru → Aplikasi web</strong> (Jalankan sebagai: <strong>Saya</strong>, Akses: <strong>Siapa saja</strong>).
                 </li>
                 <li>
                   Salin URL <code className="font-mono">/exec</code> ke kolom di atas lalu simpan. Semua HP &amp; laptop petugas otomatis tersinkron ke akun tersebut.
@@ -286,7 +286,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   {showCode ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  {showCode ? 'Sembunyikan Kode Code.gs' : 'Lihat Kode Code.gs v8.0'}
+                  {showCode ? 'Sembunyikan Kode Code.gs' : 'Lihat Kode Code.gs v9.0'}
                 </button>
                 <button
                   type="button"

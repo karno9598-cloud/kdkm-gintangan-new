@@ -626,7 +626,7 @@ export default function App() {
         void saveStoredState(baseState);
       }
 
-      const cleanLaunchKey = 'kdkmp_clean_launch_v1';
+      const cleanLaunchKey = 'kdkmp_clean_launch_v2';
       let needsCleanLaunch = false;
       try {
         needsCleanLaunch = localStorage.getItem(cleanLaunchKey) !== '1';
@@ -639,7 +639,6 @@ export default function App() {
         saveDeviceSession(null);
         baseState = {
           ...baseState,
-          cashBooks: { retail: 1250000, simpin: 3400000, subsidi: 450000 },
           loans: [],
           transactions: [],
           subsidyRecords: [],
@@ -657,9 +656,17 @@ export default function App() {
           adminRequests: [],
         };
         try {
+          localStorage.removeItem('kdkmp_clean_launch_v1');
+          localStorage.removeItem('kdkmp_last_employee_name');
           localStorage.setItem(cleanLaunchKey, '1');
         } catch {
           // ignore storage quota errors
+        }
+        if (typeof caches !== 'undefined' && caches?.keys) {
+          void caches
+            .keys()
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            .catch(() => {});
         }
         void saveStoredState(baseState);
       }
@@ -688,7 +695,6 @@ export default function App() {
           if (needsCleanLaunch) {
             baseState = {
               ...baseState,
-              cashBooks: { retail: 1250000, simpin: 3400000, subsidi: 450000 },
               loans: [],
               transactions: [],
               subsidyRecords: [],
@@ -1099,13 +1105,23 @@ export default function App() {
             payload.state &&
             (payload.version > liveVersionRef.current || bootChanged)
           ) {
-            const cleanLaunchKey = 'kdkmp_clean_launch_v1';
+            const cleanLaunchKey = 'kdkmp_clean_launch_v2';
             let needsClientClean = false;
             try {
               needsClientClean = localStorage.getItem(cleanLaunchKey) !== '1';
-              if (needsClientClean) localStorage.setItem(cleanLaunchKey, '1');
+              if (needsClientClean) {
+                localStorage.removeItem('kdkmp_clean_launch_v1');
+                localStorage.removeItem('kdkmp_last_employee_name');
+                localStorage.setItem(cleanLaunchKey, '1');
+              }
             } catch {
               needsClientClean = false;
+            }
+            if (needsClientClean && typeof caches !== 'undefined' && caches?.keys) {
+              void caches
+                .keys()
+                .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+                .catch(() => {});
             }
             liveVersionRef.current = payload.version;
             setState((prev) => {
@@ -1120,7 +1136,6 @@ export default function App() {
               const finalState = needsClientClean
                 ? {
                     ...merged,
-                    cashBooks: { retail: 1250000, simpin: 3400000, subsidi: 450000 },
                     loans: [],
                     transactions: [],
                     subsidyRecords: [],

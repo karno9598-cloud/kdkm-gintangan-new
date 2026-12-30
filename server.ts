@@ -1550,6 +1550,7 @@ interface LiveStoreData {
   sharedGasEnvDisabled?: boolean;
   waCcPlainTextV1?: boolean;
   cleanLaunchV1?: boolean;
+  cleanLaunchV2?: boolean;
   deletedSarprasIds: string[];
   deletedVehicleIds: string[];
   deletedEmployeeIds: string[];
@@ -1605,6 +1606,7 @@ function loadLiveStore(): LiveStoreData {
     sharedGasUrl: DEFAULT_SHARED_GAS_URL,
     waCcPlainTextV1: true,
     cleanLaunchV1: true,
+    cleanLaunchV2: true,
     deletedSarprasIds: [],
     deletedVehicleIds: [],
     deletedEmployeeIds: [],
@@ -1620,7 +1622,7 @@ function loadLiveStore(): LiveStoreData {
     const cb = (st.cashBooks || {}) as Partial<LiveAppSnapshot['cashBooks']>;
     const normalizedSettings = normalizeShiftSettings(st.shiftSettings);
     const needsWaCcPlainMigration = parsed.waCcPlainTextV1 !== true;
-    const needsCleanLaunchMigration = parsed.cleanLaunchV1 !== true;
+    const needsCleanLaunchMigration = parsed.cleanLaunchV2 !== true;
     const loaded: LiveStoreData = {
       version:
         (typeof parsed.version === 'number' ? parsed.version : 0) +
@@ -1635,6 +1637,7 @@ function loadLiveStore(): LiveStoreData {
       sharedGasEnvDisabled: Boolean(parsed.sharedGasEnvDisabled),
       waCcPlainTextV1: true,
       cleanLaunchV1: true,
+      cleanLaunchV2: true,
       deletedSarprasIds: needsCleanLaunchMigration
         ? []
         : Array.isArray(parsed.deletedSarprasIds)
@@ -1659,13 +1662,11 @@ function loadLiveStore(): LiveStoreData {
           ? parsed.deletedRequestIds.map(String).slice(-200)
           : [],
       state: {
-        cashBooks: needsCleanLaunchMigration
-          ? { retail: 1250000, simpin: 3400000, subsidi: 450000 }
-          : {
-              retail: Number.isFinite(Number(cb.retail)) ? Number(cb.retail) : 1250000,
-              simpin: Number.isFinite(Number(cb.simpin)) ? Number(cb.simpin) : 3400000,
-              subsidi: Number.isFinite(Number(cb.subsidi)) ? Number(cb.subsidi) : 450000,
-            },
+        cashBooks: {
+          retail: Number.isFinite(Number(cb.retail)) ? Number(cb.retail) : 1250000,
+          simpin: Number.isFinite(Number(cb.simpin)) ? Number(cb.simpin) : 3400000,
+          subsidi: Number.isFinite(Number(cb.subsidi)) ? Number(cb.subsidi) : 450000,
+        },
         products: Array.isArray(st.products) ? st.products : [],
         members: Array.isArray(st.members) ? st.members : [],
         loans: needsCleanLaunchMigration ? [] : Array.isArray(st.loans) ? st.loans : [],
@@ -2838,7 +2839,7 @@ app.post('/api/admin/sessions/force-logout', requireAdmin, (req: Request, res: R
     userPosition: 'Manager',
     syncStatus: 'pending',
   };
-  liveStore.state.auditLogs = [auditEntry, ...(liveStore.state.auditLogs || [])].slice(0, 2000);
+  liveStore.state.auditLogs = [auditEntry, ...(liveStore.state.auditLogs || [])].slice(0, 3000);
   liveStore.version += 1;
   liveStore.updatedAt = nowIso;
   liveStore.initialized = true;
@@ -2942,8 +2943,8 @@ app.post('/api/admin/sessions/force-close-shift', requireAdmin, (req: Request, r
   };
 
   liveStore.state.activeShift = null;
-  liveStore.state.shifts = [shiftRecord, ...(liveStore.state.shifts || [])].slice(0, 300);
-  liveStore.state.auditLogs = [auditEntry, ...(liveStore.state.auditLogs || [])].slice(0, 2000);
+  liveStore.state.shifts = [shiftRecord, ...(liveStore.state.shifts || [])].slice(0, 600);
+  liveStore.state.auditLogs = [auditEntry, ...(liveStore.state.auditLogs || [])].slice(0, 3000);
   liveStore.version += 1;
   liveStore.updatedAt = nowIso;
   liveStore.initialized = true;
@@ -3042,6 +3043,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       sharedGasEnvDisabled: liveStore.sharedGasEnvDisabled,
       waCcPlainTextV1: true,
       cleanLaunchV1: true,
+      cleanLaunchV2: true,
       deletedSarprasIds: [],
       deletedVehicleIds: [],
       deletedEmployeeIds: [],
