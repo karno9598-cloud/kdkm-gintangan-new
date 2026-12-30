@@ -52,7 +52,15 @@ const PRAMUNIAGA_TABS: TabId[] = [
   'gudang',
   'absensi',
 ];
-const DRIVER_TABS: TabId[] = ['dashboard', 'gudang', 'sarpras', 'kendaraan', 'absensi'];
+const DRIVER_TABS: TabId[] = [
+  'dashboard',
+  'open-shift',
+  'close-shift',
+  'gudang',
+  'sarpras',
+  'kendaraan',
+  'absensi',
+];
 const PENGAWAS_TABS: TabId[] = [
   'dashboard',
   'pos',
@@ -140,15 +148,15 @@ export function getPositionSummary(positionRaw?: string | null): {
       };
     case 'Driver':
       return {
-        title: 'Driver (Gudang, Sarpras & Kendaraan)',
+        title: 'Driver (Shift, Gudang, Sarpras & Kendaraan)',
         menus: [
-          'Dashboard Stok, Sarpras & Armada',
+          'Dashboard Stok, Shift, Sarpras & Armada',
+          'Open Shift & Close Shift (OCR)',
           'Kendaraan, Perawatan & Konsumsi BBM',
-          'Gudang (FEFO) & Sarana Prasarana',
-          'Jadwal Shift & Request Admin',
+          'Gudang (FEFO), Sarana Prasarana & Jadwal',
         ],
-        note: 'Sesuai jobdesk pengantaran & armada: mengelola gudang barang, sarpras, pencatatan kendaraan, servis berkala, dan konsumsi BBM.',
-        canOpenShiftOnLogin: false,
+        note: 'Mencakup absensi masuk/pulang, buka/tutup shift saat login maupun dari menu, gudang barang, sarpras, pencatatan kendaraan, servis berkala, dan konsumsi BBM.',
+        canOpenShiftOnLogin: true,
       };
   }
 }
@@ -275,8 +283,8 @@ export function getPositionPermissions(
         isAdmin: false,
         isReadOnly: false,
         isPendingAdminAuth: false,
-        canOpenShiftOnLogin: false,
-        canUseShiftQuickActions: false,
+        canOpenShiftOnLogin: true,
+        canUseShiftQuickActions: true,
         canViewUserActivityHistory: false,
         canViewAuditTrail: false,
         canUseAdminTools: false,

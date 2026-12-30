@@ -13,7 +13,7 @@ Dokumen ini merangkum seluruh **aturan main**, **hak akses per peran**, **alur h
 | **Assistant Manager** | Dashboard, POS, Subsidi, Open/Close Shift, Simpan Pinjam, Gudang (FEFO), Sarpras, Kendaraan, Buku Kas, Laporan, Jadwal Shift | Ya | Tidak |
 | **Pramuniaga** | Dashboard, Open/Close Shift, POS, Subsidi, Gudang (FEFO), Jadwal Shift & Request Admin | Ya | Tidak |
 | **Kasir** | Dashboard, Open/Close Shift, POS, Subsidi, Jadwal Shift & Request Admin | Ya | Tidak |
-| **Driver** | Dashboard, Gudang (FEFO), Sarpras, Kendaraan & BBM, Jadwal Shift & Request Admin | Tidak | Tidak |
+| **Driver** | Dashboard, Open/Close Shift, Gudang (FEFO), Sarpras, Kendaraan & BBM, Jadwal Shift & Request Admin | Ya | Tidak |
 | **Pengawas** | Melihat hampir seluruh modul operasional & laporan dalam mode **baca saja (Read-Only)** | Tidak | Tidak |
 
 ---
@@ -28,7 +28,7 @@ Tersedia panel **Panduan Harian (Mode Mudah)** langsung di Dashboard agar seluru
    - Jika foto wajah sudah terdaftar, sistem melakukan **verifikasi scan wajah**.
    - Lokasi GPS, waktu WIB, dan peta kecil tampil otomatis di watermark foto. Tersedia tombol **Edit Lokasi** apabila koordinat atau alamat pada watermark perlu disesuaikan (tanpa mengubah jam foto asli maupun membatalkan status scan wajah).
 2. **Buka Shift (Open Shift)**
-   - Hanya tersedia untuk **Manager, Assistant Manager, Pramuniaga, dan Kasir** (bukan Driver).
+   - Tersedia untuk seluruh posisi operasional: **Manager, Assistant Manager, Pramuniaga, Kasir, dan Driver**.
    - Catat **Modal Awal Kas Laci** dan **Catatan Penting Open Shift**.
    - **Aturan Anti-Tumpang Tindih:** Jika masih ada shift sebelumnya yang belum ditutup, sistem otomatis mengunci opsi *Open Shift* agar data kas shift sebelumnya tidak tertimpa.
 3. **Menjalankan Tugas Harian**
@@ -105,6 +105,7 @@ Dashboard Admin/Manager otomatis menampilkan peringatan apabila terdeteksi:
 
 ## 7. Riwayat Pembaruan Terbaru
 
+- **Akses Penuh Shift untuk Driver:** Posisi **Driver** kini ikut melakukan absensi penuh termasuk **Login Open Shift** dan **Close Shift** (termasuk pengingat lupa tutup shift dan tombol cepat di Dashboard).
 - **Pembaruan Panduan & Aturan Operasional:** Dokumentasi lengkap aturan peran, alur harian, keamanan sesi, serta panduan gangguan siap disinkronkan ke GitHub.
 - **Penguatan Operasional 30 Hari & Ramah Pengguna Baru:**
   - Penambahan **Panduan Harian (Mode Mudah)**, **Ringkasan Serah Terima Shift**, dan **Peringatan Anomali Otomatis** di Dashboard.

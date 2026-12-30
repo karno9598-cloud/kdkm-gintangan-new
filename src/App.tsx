@@ -5040,7 +5040,7 @@ export default function App() {
 
     let nextActiveShift = stateRef.current.activeShift;
     let openedShiftId = '';
-    if (payload.openShiftNow && normalizedPos !== 'Driver' && !stateRef.current.activeShift) {
+    if (payload.openShiftNow && !stateRef.current.activeShift) {
       openedShiftId = genIdempotencyKey('OPN');
       const note = (payload.catatanPenting || '').trim();
       nextActiveShift = {
