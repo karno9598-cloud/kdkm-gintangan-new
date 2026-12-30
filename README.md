@@ -69,25 +69,18 @@ Aplikasi web dan PWA (Progressive Web App) terintegrasi yang dirancang khusus un
 
 ---
 
-## 📘 Dokumentasi Aturan & Alur Pengguna
+## 📘 Dokumentasi Aturan, Alur & SOP (Dikelompokkan per Bidang)
 
-Seluruh aturan peran, alur harian 5 langkah, SOP rinci langkah demi langkah, kebijakan 1 akun 1 perangkat, serta riwayat pembaruan terbaru tersusun rapi di:
+Seluruh dokumentasi disusun berurutan sesuai bidang aplikasi & operasional di folder **[`docs/`](./docs/README.md)** agar mudah dibaca dan tidak membingungkan:
 
-- **[SOP_RINCIAN_ALUR_PENTING.md](./SOP_RINCIAN_ALUR_PENTING.md)** — Rincian langkah demi langkah alur penting (ubah harga barang, edit lokasi GPS, login/shift termasuk Driver, akun terkunci, POS/subsidi/gudang, berbagi WA/Telegram, laporan otomatis, & solusi cepat kendala).
-- **[PANDUAN_ATURAN_DAN_ALUR.md](./PANDUAN_ATURAN_DAN_ALUR.md)** — Ringkasan aturan peran, keamanan sesi, dan riwayat pembaruan aplikasi.
-
----
-
-## 🔄 Pembaruan Terbaru
-
-- **Akses Penuh Shift untuk Driver:** Driver kini ikut absensi, **Login Open Shift**, dan **Close Shift**.
-
-- **Panduan Harian (Mode Mudah), Serah Terima Shift & Deteksi Anomali Admin** di Dashboard.
-- **Tombol "Minta Admin Keluarkan Akun"** di layar login terkunci, **Auto-Logout Idle** (45 menit non-Admin / pengingat 2 jam pemegang shift / pembersihan sesi >12 jam), **Peringatan Absen Ganda**, dan **Peringatan Lupa Close Shift**.
-- **Perbaikan Anti-Bentrok 30 Hari** untuk penggunaan bersamaan & bergantian (stok/harga terpisah atomik, shift aktif tidak tertimpa, sesi dilepas saat Absen Pulang, dan perlindungan multi-tab).
-- **Perluasan Kapasitas Riwayat Langsung** hingga 3.000 transaksi, 1.500 absensi, 1.500 log login, 2.000 mutasi stok/subsidi/kas/kendaraan, dan 3.000 audit log.
-- **Ubah Harga Barang khusus Admin/Manager** dengan hitung margin otomatis & sinkronisasi POS langsung.
-- **Edit Lokasi Geolocation Watermark** pada kamera live maupun unggah foto galeri untuk semua posisi.
+| No | Bidang | Dokumen |
+| :---: | :--- | :--- |
+| **01** | Umum, Peran & Hak Akses | [docs/01-benefit-dan-umum](./docs/01-benefit-dan-umum/README.md) |
+| **02** | Akun, Absensi, GPS & Shift *(termasuk Driver)* | [docs/02-akun-absensi-dan-shift](./docs/02-akun-absensi-dan-shift/README.md) |
+| **03** | Kasir (POS), Subsidi & Gudang FEFO *(termasuk Ubah Harga)* | [docs/03-kasir-subsidi-dan-gudang](./docs/03-kasir-subsidi-dan-gudang/README.md) |
+| **04** | Simpan Pinjam, Sarpras & Kendaraan | [docs/04-simpin-sarpras-dan-kendaraan](./docs/04-simpin-sarpras-dan-kendaraan/README.md) |
+| **05** | Laporan Otomatis, AI, Cloud Sync & Admin | [docs/05-laporan-cloud-dan-admin](./docs/05-laporan-cloud-dan-admin/README.md) |
+| **06** | Solusi Kendala Lapangan & Riwayat Update | [docs/06-solusi-kendala-dan-update](./docs/06-solusi-kendala-dan-update/README.md) |
 
 ---
 
