@@ -12,6 +12,7 @@ export interface TenantConfig {
   themeColor: string;
   accentColor: string;
   gasWebAppUrl: string;
+  martAppUrl?: string;
   spreadsheetId: string;
   driveFolderId: string;
   apiToken: string;
@@ -36,6 +37,7 @@ export const DEFAULT_DEMO_TENANT: TenantConfig = {
   themeColor: DEFAULT_THEME_COLOR,
   accentColor: DEFAULT_ACCENT_COLOR,
   gasWebAppUrl: '',
+  martAppUrl: '',
   spreadsheetId: '',
   driveFolderId: '',
   apiToken: '',
@@ -106,6 +108,17 @@ export function isValidGasWebAppUrl(url: string): boolean {
   }
 }
 
+export function isSafeHttpUrl(url: string): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 /** Deterministic lightweight non-crypto endpoint fingerprint for outbox isolation */
 export function computeEndpointHash(url: string): string {
   const normalized = String(url || '').trim().replace(/\/+$/, '').toLowerCase();
@@ -138,6 +151,8 @@ export function normalizeTenantConfig(raw: unknown): TenantConfig {
   const logoUrl = isSafeLogoUrl(logoRaw) ? logoRaw : '';
   const gasUrlRaw = typeof r.gasWebAppUrl === 'string' ? r.gasWebAppUrl.trim() : '';
   const gasWebAppUrl = isValidGasWebAppUrl(gasUrlRaw) ? gasUrlRaw : '';
+  const martUrlRaw = typeof r.martAppUrl === 'string' ? r.martAppUrl.trim() : '';
+  const martAppUrl = isSafeHttpUrl(martUrlRaw) ? martUrlRaw.slice(0, 300) : '';
   const activationEmailMasked =
     typeof r.activationEmailMasked === 'string' && r.activationEmailMasked.trim()
       ? r.activationEmailMasked.trim()
@@ -160,6 +175,7 @@ export function normalizeTenantConfig(raw: unknown): TenantConfig {
     themeColor,
     accentColor,
     gasWebAppUrl,
+    martAppUrl,
     spreadsheetId:
       typeof r.spreadsheetId === 'string' ? r.spreadsheetId.trim().slice(0, 120) : '',
     driveFolderId:
@@ -230,6 +246,7 @@ export function exportTenantProfileJson(config: TenantConfig, includeToken = fal
     themeColor: config.themeColor,
     accentColor: config.accentColor,
     gasWebAppUrl: config.gasWebAppUrl,
+    martAppUrl: config.martAppUrl || '',
     spreadsheetId: config.spreadsheetId,
     driveFolderId: config.driveFolderId,
     apiToken: includeToken ? config.apiToken : '',

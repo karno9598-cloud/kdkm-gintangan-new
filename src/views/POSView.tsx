@@ -45,6 +45,7 @@ interface POSViewProps {
   marketplaceLoading?: boolean;
   marketplaceTenantMismatch?: string | null;
   marketplaceProcessingId?: string | null;
+  martAppUrl?: string;
   onRefreshMarketplaceOrders?: () => Promise<void> | void;
   onProcessMarketplaceOrder?: (order: MarketplaceOrder) => Promise<void> | void;
   onOpenCloudSettings?: () => void;
@@ -66,6 +67,7 @@ export const POSView: React.FC<POSViewProps> = ({
   marketplaceLoading = false,
   marketplaceTenantMismatch = null,
   marketplaceProcessingId = null,
+  martAppUrl,
   onRefreshMarketplaceOrders,
   onProcessMarketplaceOrder,
   onOpenCloudSettings,
@@ -434,6 +436,7 @@ export const POSView: React.FC<POSViewProps> = ({
           orders={marketplaceOrders}
           products={products}
           connected={marketplaceConnected}
+          martAppUrl={martAppUrl}
           loading={marketplaceLoading}
           tenantMismatchError={marketplaceTenantMismatch}
           processingOrderId={marketplaceProcessingId}

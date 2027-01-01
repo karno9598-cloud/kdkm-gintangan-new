@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Building2,
@@ -37,6 +37,7 @@ import type {
   GoodsReceipt,
   LoginLog,
   MarketplaceOrder,
+  Product,
   ReportAiAnalysis,
   ReportArchive,
   ReportExportStatus,
@@ -87,18 +88,13 @@ import {
   triggerDownloadBlob,
 } from './lib/format';
 import { checkSubsidyQuotaRule, getSubsidyUsageForKK } from './lib/subsidyRules';
+import type { ComprehensiveReportData, ReportPeriod } from './lib/reports';
 import {
-  buildReportAiMetrics,
-  computeComprehensiveReportData,
-  downloadImagesZIP,
-  exportAllToExcel,
-  exportExecutiveReportToExcel,
-  getLastCompletedPeriodRef,
-  type ComprehensiveReportData,
-  type ReportPeriod,
-} from './lib/reports';
-import { exportExecutiveReportToPdf } from './lib/executiveReportPdf';
-import { countPendingSync, pullCloudViaProxy, pushCloudViaProxy } from './lib/gasSync';
+  countPendingSync,
+  publishCatalogToCloud,
+  pullCloudViaProxy,
+  pushCloudViaProxy,
+} from './lib/gasSync';
 import {
   adminForceCloseShift,
   adminForceLogoutAccount,
@@ -145,18 +141,33 @@ import {
   validateWeeklyWorkDays,
 } from './lib/schedule';
 import { getPositionPermissions, normalizePortalPosition } from './lib/permissions';
-import { AdminAuthModal, type AuthModalMode } from './components/AdminAuthModal';
-import { CloudSyncModal } from './components/CloudSyncModal';
-import { LegacyImportModal } from './components/LegacyImportModal';
-import { LiveMonitorModal } from './components/LiveMonitorModal';
-import { ReceiptModal } from './components/ReceiptModal';
-import { PhotoModal } from './components/PhotoModal';
+import type { AuthModalMode } from './components/AdminAuthModal';
 import { Modal } from './components/Modal';
 import type { EmployeeDossierPatch } from './components/EmployeeDossierModal';
-import {
-  WhatsAppReportModal,
-  type WaReportTarget,
-} from './components/WhatsAppReportModal';
+import type { WaReportTarget } from './components/WhatsAppReportModal';
+
+const AdminAuthModal = lazy(() =>
+  import('./components/AdminAuthModal').then((m) => ({ default: m.AdminAuthModal }))
+);
+const CloudSyncModal = lazy(() =>
+  import('./components/CloudSyncModal').then((m) => ({ default: m.CloudSyncModal }))
+);
+const LegacyImportModal = lazy(() =>
+  import('./components/LegacyImportModal').then((m) => ({ default: m.LegacyImportModal }))
+);
+const LiveMonitorModal = lazy(() =>
+  import('./components/LiveMonitorModal').then((m) => ({ default: m.LiveMonitorModal }))
+);
+const ReceiptModal = lazy(() =>
+  import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
+);
+const PhotoModal = lazy(() =>
+  import('./components/PhotoModal').then((m) => ({ default: m.PhotoModal }))
+);
+const WhatsAppReportModal = lazy(() =>
+  import('./components/WhatsAppReportModal').then((m) => ({ default: m.WhatsAppReportModal }))
+);
+
 import {
   buildAttendanceWaCaption,
   buildCloseShiftWaCaption,
@@ -174,32 +185,44 @@ import {
   shareToWhatsAppNative,
   type TelegramGatewayStatus,
 } from './lib/whatsappReport';
-import { DashboardView } from './views/DashboardView';
-import { POSView } from './views/POSView';
-import { SimpanPinjamView } from './views/SimpanPinjamView';
-import { SubsidiView } from './views/SubsidiView';
-import {
-  AbsensiView,
-  type AdminRequestSubmitPayload,
-  type EmployeeScheduleSavePayload,
+import type {
+  AdminRequestSubmitPayload,
+  EmployeeScheduleSavePayload,
 } from './views/AbsensiView';
-import { GudangView } from './views/GudangView';
-import {
-  SarprasView,
-  type SarprasInspectPayload,
-  type SarprasSavePayload,
-} from './views/SarprasView';
-import {
-  KendaraanView,
-  type VehicleLogPayload,
-  type VehicleSavePayload,
-} from './views/KendaraanView';
-import {
-  KeuanganView,
-  type CloseShiftPayload,
-  type OpenShiftPayload,
-} from './views/KeuanganView';
-import { LaporanView } from './views/LaporanView';
+import type { SarprasInspectPayload, SarprasSavePayload } from './views/SarprasView';
+import type { VehicleLogPayload, VehicleSavePayload } from './views/KendaraanView';
+import type { CloseShiftPayload, OpenShiftPayload } from './views/KeuanganView';
+
+const DashboardView = lazy(() =>
+  import('./views/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const POSView = lazy(() =>
+  import('./views/POSView').then((m) => ({ default: m.POSView }))
+);
+const SimpanPinjamView = lazy(() =>
+  import('./views/SimpanPinjamView').then((m) => ({ default: m.SimpanPinjamView }))
+);
+const SubsidiView = lazy(() =>
+  import('./views/SubsidiView').then((m) => ({ default: m.SubsidiView }))
+);
+const AbsensiView = lazy(() =>
+  import('./views/AbsensiView').then((m) => ({ default: m.AbsensiView }))
+);
+const GudangView = lazy(() =>
+  import('./views/GudangView').then((m) => ({ default: m.GudangView }))
+);
+const SarprasView = lazy(() =>
+  import('./views/SarprasView').then((m) => ({ default: m.SarprasView }))
+);
+const KendaraanView = lazy(() =>
+  import('./views/KendaraanView').then((m) => ({ default: m.KendaraanView }))
+);
+const KeuanganView = lazy(() =>
+  import('./views/KeuanganView').then((m) => ({ default: m.KeuanganView }))
+);
+const LaporanView = lazy(() =>
+  import('./views/LaporanView').then((m) => ({ default: m.LaporanView }))
+);
 
 interface NavItem {
   id: TabId;
@@ -331,6 +354,7 @@ export default function App() {
   const [marketplaceOrders, setMarketplaceOrders] = useState<MarketplaceOrder[]>([]);
   const [marketplaceLoading, setMarketplaceLoading] = useState(false);
   const [marketplaceProcessingId, setMarketplaceProcessingId] = useState<string | null>(null);
+  const [publishingCatalog, setPublishingCatalog] = useState(false);
 
   const [role, setRole] = useState<Role>('kasir');
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
@@ -590,110 +614,313 @@ export default function App() {
     []
   );
 
-  // Hydrate IndexedDB + auth status + server live state
+  // Hydrate IndexedDB first (non-blocking) + reconcile auth/cloud/live state in background
   useEffect(() => {
     let active = true;
-    Promise.all([
-      getStoredState(),
-      getStoredGasConfig(),
-      new Promise<Record<string, unknown> | null>((resolve) => {
-        const timer = setTimeout(() => resolve(null), 4000);
-        fetch('/api/auth/status')
-          .then((r) => r.json())
+
+    const localBootPromise = Promise.all([
+      getStoredState().catch(() => null),
+      getStoredGasConfig().catch((): GasConfig => ({ url: '', autoSync: false, lastSync: '' })),
+    ])
+      .then(([storedState, storedGas]) => {
+        if (!active) return { storedGas, needsCleanLaunch: false };
+
+        const deviceSession = getDeviceSession();
+        if (deviceSession?.sessionToken) {
+          sessionTokenRef.current = deviceSession.sessionToken;
+        }
+        const normalizedStored = storedState ? normalizeState(storedState) : createDefaultState();
+        let restoredLogin = normalizedStored.activeLogin || deviceSession?.activeLogin || null;
+        if (restoredLogin && !restoredLogin.photo) {
+          const matchedLog = normalizedStored.loginLogs.find((l) => l.id === restoredLogin?.id);
+          if (matchedLog?.photo) {
+            restoredLogin = { ...restoredLogin, photo: matchedLog.photo };
+          }
+        }
+        let baseState: AppState = {
+          ...normalizedStored,
+          activeLogin: restoredLogin,
+        };
+        if (!storedState) {
+          void saveStoredState(baseState);
+        }
+
+        const cleanLaunchKey = 'kdkmp_clean_launch_v2';
+        let needsCleanLaunch = false;
+        try {
+          needsCleanLaunch = localStorage.getItem(cleanLaunchKey) !== '1';
+        } catch {
+          needsCleanLaunch = false;
+        }
+
+        if (needsCleanLaunch) {
+          sessionTokenRef.current = '';
+          saveDeviceSession(null);
+          baseState = {
+            ...baseState,
+            loans: [],
+            transactions: [],
+            subsidyRecords: [],
+            attendance: [],
+            stockLogs: [],
+            goodsReceipts: [],
+            vehicleLogs: [],
+            activeShift: null,
+            shifts: [],
+            activeLogin: null,
+            loginLogs: [],
+            cashLogs: [],
+            auditLogs: [],
+            reportArchives: [],
+            adminRequests: [],
+          };
+          try {
+            localStorage.removeItem('kdkmp_clean_launch_v1');
+            localStorage.removeItem('kdkmp_last_employee_name');
+            localStorage.setItem(cleanLaunchKey, '1');
+          } catch {
+            // ignore storage quota errors
+          }
+          if (typeof caches !== 'undefined' && caches?.keys) {
+            void caches
+              .keys()
+              .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+              .catch(() => {});
+          }
+          void saveStoredState(baseState);
+        }
+
+        try {
+          const rosterResetKey = 'kdkmp_roster_reset_ghozainul_rizki_v1';
+          if (localStorage.getItem(rosterResetKey) !== '1') {
+            baseState = {
+              ...baseState,
+              employees: createDefaultState().employees,
+              attendance: baseState.attendance.filter((a) => a.id !== 'ATT-001'),
+            };
+            localStorage.setItem(rosterResetKey, '1');
+            void saveStoredState(baseState);
+          }
+
+          const workDayBackfillKey = 'kdkmp_asm_workday32_v1';
+          const needsWorkDayBackfill =
+            localStorage.getItem(workDayBackfillKey) !== '1' ||
+            baseState.employees.some(
+              (emp) =>
+                (emp.id === 'EMP-ASM-01' || emp.role === 'Assistant Manager') &&
+                !emp.tanggalMulaiKerja
+            );
+          if (needsWorkDayBackfill) {
+            let changedWorkDay = false;
+            const nextEmployees = baseState.employees.map((emp) => {
+              if (emp.id === 'EMP-ASM-01' || emp.role === 'Assistant Manager') {
+                const targetStart = findStartDateForWorkDaysCount(emp, '2026-12-29', 32);
+                if (
+                  (!emp.tanggalMulaiKerja || localStorage.getItem(workDayBackfillKey) !== '1') &&
+                  emp.tanggalMulaiKerja !== targetStart
+                ) {
+                  changedWorkDay = true;
+                  return { ...emp, tanggalMulaiKerja: targetStart, syncStatus: 'pending' as const };
+                }
+              } else if ((emp.id === 'EMP-MGR-01' || emp.role === 'Manager') && !emp.tanggalMulaiKerja) {
+                changedWorkDay = true;
+                return { ...emp, tanggalMulaiKerja: '2026-12-29', syncStatus: 'pending' as const };
+              }
+              return emp;
+            });
+            localStorage.setItem(workDayBackfillKey, '1');
+            if (changedWorkDay) {
+              baseState = { ...baseState, employees: nextEmployees };
+              void saveStoredState(baseState);
+            }
+          }
+
+          const waCcPlainKey = 'kdkmp_wa_cc_plaintext_v1';
+          if (localStorage.getItem(waCcPlainKey) !== '1') {
+            baseState = {
+              ...baseState,
+              shiftSettings: {
+                ...baseState.shiftSettings,
+                waCcTags: DEFAULT_WA_CC_TAGS,
+              },
+            };
+            localStorage.setItem(waCcPlainKey, '1');
+            void saveStoredState(baseState);
+          }
+
+          const renameRinaKey = 'kdkmp_rename_rina_to_manager_v1';
+          const hasRinaInState = (st: AppState): boolean => {
+            const rx = /\brina\s+wulandari\b/i;
+            return (
+              Boolean(st.activeLogin?.name && rx.test(st.activeLogin.name)) ||
+              Boolean(st.activeShift?.openedBy && rx.test(st.activeShift.openedBy)) ||
+              st.transactions.some((t) => rx.test(t.cashier || '')) ||
+              st.attendance.some((a) => rx.test(a.employeeName || '')) ||
+              st.loginLogs.some((l) => rx.test(l.name || '')) ||
+              st.shifts.some((s) => rx.test(s.cashier || '')) ||
+              st.auditLogs.some((a) => rx.test(a.userName || '') || rx.test(a.detail || ''))
+            );
+          };
+          if (localStorage.getItem(renameRinaKey) !== '1' || hasRinaInState(baseState)) {
+            const managerEmp = baseState.employees.find(
+              (emp) => emp.id === 'EMP-MGR-01' || emp.role === 'Manager'
+            );
+            const managerName = managerEmp?.name?.trim() || 'Moh. Ghozainul Ilmi';
+            const rinaRx = /\brina\s+wulandari\b/gi;
+            let renamedAny = false;
+            const replaceRina = (val: string | undefined): string => {
+              if (!val) return '';
+              const replaced = val.replace(rinaRx, managerName);
+              if (replaced !== val) renamedAny = true;
+              return replaced;
+            };
+
+            const nextActiveLogin = baseState.activeLogin
+              ? {
+                  ...baseState.activeLogin,
+                  name: replaceRina(baseState.activeLogin.name),
+                }
+              : null;
+            const nextActiveShift = baseState.activeShift
+              ? {
+                  ...baseState.activeShift,
+                  openedBy: replaceRina(baseState.activeShift.openedBy),
+                }
+              : null;
+            const nextTransactions = baseState.transactions.map((t) => {
+              const cashier = replaceRina(t.cashier);
+              return cashier !== t.cashier ? { ...t, cashier, syncStatus: 'pending' as const } : t;
+            });
+            const nextAttendance = baseState.attendance.map((a) => {
+              const employeeName = replaceRina(a.employeeName);
+              return employeeName !== a.employeeName
+                ? { ...a, employeeName, syncStatus: 'pending' as const }
+                : a;
+            });
+            const nextLoginLogs = baseState.loginLogs.map((l) => {
+              const name = replaceRina(l.name);
+              return name !== l.name ? { ...l, name, syncStatus: 'pending' as const } : l;
+            });
+            const nextShifts = baseState.shifts.map((s) => {
+              const cashier = replaceRina(s.cashier);
+              return cashier !== s.cashier ? { ...s, cashier, syncStatus: 'pending' as const } : s;
+            });
+            const nextAuditLogs = baseState.auditLogs.map((a) => {
+              const userName = a.userName ? replaceRina(a.userName) : a.userName;
+              const detail = replaceRina(a.detail);
+              return userName !== a.userName || detail !== a.detail
+                ? { ...a, userName, detail, syncStatus: 'pending' as const }
+                : a;
+            });
+            const savedLastName = localStorage.getItem('kdkmp_last_employee_name') || '';
+            if (/\brina\s+wulandari\b/i.test(savedLastName)) {
+              localStorage.setItem('kdkmp_last_employee_name', managerName);
+            }
+
+            localStorage.setItem(renameRinaKey, '1');
+            if (renamedAny) {
+              baseState = {
+                ...baseState,
+                activeLogin: nextActiveLogin,
+                activeShift:
+                  nextActiveShift && nextActiveShift.openedBy !== baseState.activeShift?.openedBy
+                    ? { ...nextActiveShift, syncStatus: 'pending' as const }
+                    : nextActiveShift,
+                transactions: nextTransactions,
+                attendance: nextAttendance,
+                loginLogs: nextLoginLogs,
+                shifts: nextShifts,
+                auditLogs: nextAuditLogs,
+              };
+              void saveStoredState(baseState);
+            }
+          }
+        } catch {
+          // Ignore storage restrictions
+        }
+
+        if (baseState.activeLogin && !baseState.activeLogin.photo) {
+          const mergedLog = baseState.loginLogs.find((l) => l.id === baseState.activeLogin?.id);
+          if (mergedLog?.photo) {
+            baseState = {
+              ...baseState,
+              activeLogin: { ...baseState.activeLogin, photo: mergedLog.photo },
+            };
+          }
+        }
+
+        stateRef.current = baseState;
+        setState(baseState);
+
+        if (baseState.activeLogin) {
+          const restoredRole: Role = deviceSession?.role === 'pengawas' ? 'pengawas' : 'kasir';
+          setRole(restoredRole);
+          const restoredPerms = getPositionPermissions(baseState.activeLogin.position, restoredRole, false);
+          const restoredTab =
+            deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)
+              ? deviceSession.activeTab
+              : 'dashboard';
+          if (deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)) {
+            setActiveTab(deviceSession.activeTab);
+          }
+          saveDeviceSession({
+            activeLogin: baseState.activeLogin,
+            role: restoredRole === 'pengawas' ? 'pengawas' : 'kasir',
+            activeTab: restoredTab,
+            deviceId: deviceIdRef.current,
+            sessionToken: sessionTokenRef.current || undefined,
+            savedAt: new Date().toISOString(),
+          });
+          void saveStoredState(baseState);
+        } else {
+          sessionTokenRef.current = '';
+          saveDeviceSession(null);
+        }
+
+        gasConfigRef.current = storedGas;
+        setGasConfig(storedGas);
+        setReady(true);
+        return { storedGas, needsCleanLaunch };
+      })
+      .catch(() => {
+        if (active) setReady(true);
+        return {
+          storedGas: { url: '', autoSync: false, lastSync: '' } as GasConfig,
+          needsCleanLaunch: false,
+        };
+      });
+
+    // Fire network hydration immediately in parallel without blocking initial screen render
+    const fetchJsonWithTimeout = <T,>(url: string, timeoutMs = 4500): Promise<T | null> =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), timeoutMs);
+        fetch(url)
+          .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
             clearTimeout(timer);
-            resolve(data as Record<string, unknown>);
+            resolve(data as T | null);
           })
           .catch(() => {
             clearTimeout(timer);
             resolve(null);
           });
-      }),
-      fetchLiveState(),
-      new Promise<{
+      });
+
+    void Promise.all([
+      localBootPromise,
+      fetchJsonWithTimeout<Record<string, unknown>>('/api/auth/status'),
+      fetchLiveState().catch(() => null),
+      fetchJsonWithTimeout<{
         ok?: boolean;
         sharedGasUrl?: string;
         source?: 'env' | 'admin' | 'none';
         hasServerToken?: boolean;
-      } | null>((resolve) => {
-        const timer = setTimeout(() => resolve(null), 4000);
-        fetch('/api/cloud/status')
-          .then((r) => r.json())
-          .then((data) => {
-            clearTimeout(timer);
-            resolve(data);
-          })
-          .catch(() => {
-            clearTimeout(timer);
-            resolve(null);
-          });
-      }),
-    ]).then(([storedState, storedGas, authStatus, liveEnvelope, cloudStatus]) => {
+      }>('/api/cloud/status'),
+    ]).then(([localMeta, authStatus, liveEnvelope, cloudStatus]) => {
       if (!active) return;
-      const deviceSession = getDeviceSession();
-      if (deviceSession?.sessionToken) {
-        sessionTokenRef.current = deviceSession.sessionToken;
-      }
-      const normalizedStored = storedState ? normalizeState(storedState) : createDefaultState();
-      let restoredLogin = normalizedStored.activeLogin || deviceSession?.activeLogin || null;
-      if (restoredLogin && !restoredLogin.photo) {
-        const matchedLog = normalizedStored.loginLogs.find((l) => l.id === restoredLogin?.id);
-        if (matchedLog?.photo) {
-          restoredLogin = { ...restoredLogin, photo: matchedLog.photo };
-        }
-      }
-      let baseState: AppState = {
-        ...normalizedStored,
-        activeLogin: restoredLogin,
-      };
-      if (!storedState) {
-        void saveStoredState(baseState);
-      }
 
-      const cleanLaunchKey = 'kdkmp_clean_launch_v2';
-      let needsCleanLaunch = false;
-      try {
-        needsCleanLaunch = localStorage.getItem(cleanLaunchKey) !== '1';
-      } catch {
-        needsCleanLaunch = false;
-      }
-
-      if (needsCleanLaunch) {
-        sessionTokenRef.current = '';
-        saveDeviceSession(null);
-        baseState = {
-          ...baseState,
-          loans: [],
-          transactions: [],
-          subsidyRecords: [],
-          attendance: [],
-          stockLogs: [],
-          goodsReceipts: [],
-          vehicleLogs: [],
-          activeShift: null,
-          shifts: [],
-          activeLogin: null,
-          loginLogs: [],
-          cashLogs: [],
-          auditLogs: [],
-          reportArchives: [],
-          adminRequests: [],
-        };
-        try {
-          localStorage.removeItem('kdkmp_clean_launch_v1');
-          localStorage.removeItem('kdkmp_last_employee_name');
-          localStorage.setItem(cleanLaunchKey, '1');
-        } catch {
-          // ignore storage quota errors
-        }
-        if (typeof caches !== 'undefined' && caches?.keys) {
-          void caches
-            .keys()
-            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-            .catch(() => {});
-        }
-        void saveStoredState(baseState);
-      }
+      const { storedGas, needsCleanLaunch } = localMeta;
+      let nextState = stateRef.current;
 
       if (liveEnvelope) {
         if (liveEnvelope.serverBootId) {
@@ -707,8 +934,8 @@ export default function App() {
         }
         if (liveEnvelope.initialized && liveEnvelope.version > 0 && liveEnvelope.state) {
           liveVersionRef.current = liveEnvelope.version;
-          const hadPending = !needsCleanLaunch && hasPendingItemsForLive(baseState);
-          baseState = mergeRemoteIntoLocalState(baseState, liveEnvelope.state, {
+          const hadPending = !needsCleanLaunch && hasPendingItemsForLive(nextState);
+          nextState = mergeRemoteIntoLocalState(nextState, liveEnvelope.state, {
             deletedSarprasIds: liveEnvelope.deletedSarprasIds,
             deletedVehicleIds: liveEnvelope.deletedVehicleIds,
             deletedEmployeeIds: liveEnvelope.deletedEmployeeIds,
@@ -717,8 +944,8 @@ export default function App() {
             ...(needsCleanLaunch ? { isReset: true } : {}),
           });
           if (needsCleanLaunch) {
-            baseState = {
-              ...baseState,
+            nextState = {
+              ...nextState,
               loans: [],
               transactions: [],
               subsidyRecords: [],
@@ -735,27 +962,38 @@ export default function App() {
               reportArchives: [],
               adminRequests: [],
             };
-            void saveStoredState(baseState);
           }
+          if (nextState.activeLogin && !nextState.activeLogin.photo) {
+            const mergedLog = nextState.loginLogs.find((l) => l.id === nextState.activeLogin?.id);
+            if (mergedLog?.photo) {
+              nextState = {
+                ...nextState,
+                activeLogin: { ...nextState.activeLogin, photo: mergedLog.photo },
+              };
+            }
+          }
+          stateRef.current = nextState;
+          setState(nextState);
+          void saveStoredState(nextState);
           setLiveTimeLabel(formatWibShort(liveEnvelope.updatedAt));
           if (hadPending && navigator.onLine) {
             void publishLiveDelta({
               clientId: liveClientIdRef.current,
               action: 'sync-offline',
               summary: 'Sinkronisasi antrean offline saat terhubung',
-              actor: baseState.activeLogin
+              actor: nextState.activeLogin
                 ? {
-                    name: baseState.activeLogin.name,
-                    position: baseState.activeLogin.position,
-                    shift: baseState.activeLogin.shift,
+                    name: nextState.activeLogin.name,
+                    position: nextState.activeLogin.position,
+                    shift: nextState.activeLogin.shift,
                   }
                 : undefined,
-              state: buildPendingLivePayload(baseState),
+              state: buildPendingLivePayload(nextState),
               adminToken: adminTokenRef.current,
             });
           }
         } else if (!liveEnvelope.initialized && navigator.onLine) {
-          const { activeLogin: _omitLogin, ...bootPayload } = baseState;
+          const { activeLogin: _omitLogin, ...bootPayload } = nextState;
           void publishLiveDelta({
             clientId: liveClientIdRef.current,
             action: 'bootstrap',
@@ -764,206 +1002,23 @@ export default function App() {
             state: bootPayload,
             adminToken: adminTokenRef.current,
           }).then((res) => {
-            if (res.ok && res.version) {
+            if (active && res.ok && res.version) {
               if (res.serverBootId) liveBootIdRef.current = res.serverBootId;
               liveVersionRef.current = res.version;
               setLiveTimeLabel(formatWibShort(res.updatedAt));
             }
           });
         }
-      }
 
-      try {
-        const rosterResetKey = 'kdkmp_roster_reset_ghozainul_rizki_v1';
-        if (localStorage.getItem(rosterResetKey) !== '1') {
-          const remoteTargetEmps = Array.isArray(liveEnvelope?.state?.employees)
-            ? liveEnvelope.state.employees.filter(
-                (emp) => emp.id === 'EMP-MGR-01' || emp.id === 'EMP-ASM-01'
-              )
-            : [];
-          baseState = {
-            ...baseState,
-            employees:
-              remoteTargetEmps.length > 0 ? remoteTargetEmps : createDefaultState().employees,
-            attendance: baseState.attendance.filter((a) => a.id !== 'ATT-001'),
-          };
-          localStorage.setItem(rosterResetKey, '1');
-          void saveStoredState(baseState);
-        }
-
-        const workDayBackfillKey = 'kdkmp_asm_workday32_v1';
-        const needsWorkDayBackfill =
-          localStorage.getItem(workDayBackfillKey) !== '1' ||
-          baseState.employees.some(
-            (emp) =>
-              (emp.id === 'EMP-ASM-01' || emp.role === 'Assistant Manager') &&
-              !emp.tanggalMulaiKerja
-          );
-        if (needsWorkDayBackfill) {
-          let changedWorkDay = false;
-          const nextEmployees = baseState.employees.map((emp) => {
-            if (emp.id === 'EMP-ASM-01' || emp.role === 'Assistant Manager') {
-              const targetStart = findStartDateForWorkDaysCount(emp, '2026-12-29', 32);
-              if (
-                (!emp.tanggalMulaiKerja || localStorage.getItem(workDayBackfillKey) !== '1') &&
-                emp.tanggalMulaiKerja !== targetStart
-              ) {
-                changedWorkDay = true;
-                return { ...emp, tanggalMulaiKerja: targetStart, syncStatus: 'pending' as const };
-              }
-            } else if ((emp.id === 'EMP-MGR-01' || emp.role === 'Manager') && !emp.tanggalMulaiKerja) {
-              changedWorkDay = true;
-              return { ...emp, tanggalMulaiKerja: '2026-12-29', syncStatus: 'pending' as const };
-            }
-            return emp;
-          });
-          localStorage.setItem(workDayBackfillKey, '1');
-          if (changedWorkDay) {
-            baseState = { ...baseState, employees: nextEmployees };
-            void saveStoredState(baseState);
-          }
-        }
-
-        const waCcPlainKey = 'kdkmp_wa_cc_plaintext_v1';
-        if (localStorage.getItem(waCcPlainKey) !== '1') {
-          baseState = {
-            ...baseState,
-            shiftSettings: {
-              ...baseState.shiftSettings,
-              waCcTags: DEFAULT_WA_CC_TAGS,
-            },
-          };
-          localStorage.setItem(waCcPlainKey, '1');
-          void saveStoredState(baseState);
-        }
-
-        const renameRinaKey = 'kdkmp_rename_rina_to_manager_v1';
-        const hasRinaInState = (st: AppState): boolean => {
-          const rx = /\brina\s+wulandari\b/i;
-          return (
-            Boolean(st.activeLogin?.name && rx.test(st.activeLogin.name)) ||
-            Boolean(st.activeShift?.openedBy && rx.test(st.activeShift.openedBy)) ||
-            st.transactions.some((t) => rx.test(t.cashier || '')) ||
-            st.attendance.some((a) => rx.test(a.employeeName || '')) ||
-            st.loginLogs.some((l) => rx.test(l.name || '')) ||
-            st.shifts.some((s) => rx.test(s.cashier || '')) ||
-            st.auditLogs.some((a) => rx.test(a.userName || '') || rx.test(a.detail || ''))
-          );
-        };
-        if (localStorage.getItem(renameRinaKey) !== '1' || hasRinaInState(baseState)) {
-          const managerEmp = baseState.employees.find(
-            (emp) => emp.id === 'EMP-MGR-01' || emp.role === 'Manager'
-          );
-          const managerName = managerEmp?.name?.trim() || 'Moh. Ghozainul Ilmi';
-          const rinaRx = /\brina\s+wulandari\b/gi;
-          let renamedAny = false;
-          const replaceRina = (val: string | undefined): string => {
-            if (!val) return '';
-            const replaced = val.replace(rinaRx, managerName);
-            if (replaced !== val) renamedAny = true;
-            return replaced;
-          };
-
-          const nextActiveLogin = baseState.activeLogin
-            ? {
-                ...baseState.activeLogin,
-                name: replaceRina(baseState.activeLogin.name),
-              }
-            : null;
-          const nextActiveShift = baseState.activeShift
-            ? {
-                ...baseState.activeShift,
-                openedBy: replaceRina(baseState.activeShift.openedBy),
-              }
-            : null;
-          const nextTransactions = baseState.transactions.map((t) => {
-            const cashier = replaceRina(t.cashier);
-            return cashier !== t.cashier ? { ...t, cashier, syncStatus: 'pending' as const } : t;
-          });
-          const nextAttendance = baseState.attendance.map((a) => {
-            const employeeName = replaceRina(a.employeeName);
-            return employeeName !== a.employeeName
-              ? { ...a, employeeName, syncStatus: 'pending' as const }
-              : a;
-          });
-          const nextLoginLogs = baseState.loginLogs.map((l) => {
-            const name = replaceRina(l.name);
-            return name !== l.name ? { ...l, name, syncStatus: 'pending' as const } : l;
-          });
-          const nextShifts = baseState.shifts.map((s) => {
-            const cashier = replaceRina(s.cashier);
-            return cashier !== s.cashier ? { ...s, cashier, syncStatus: 'pending' as const } : s;
-          });
-          const nextAuditLogs = baseState.auditLogs.map((a) => {
-            const userName = a.userName ? replaceRina(a.userName) : a.userName;
-            const detail = replaceRina(a.detail);
-            return userName !== a.userName || detail !== a.detail
-              ? { ...a, userName, detail, syncStatus: 'pending' as const }
-              : a;
-          });
-          const savedLastName = localStorage.getItem('kdkmp_last_employee_name') || '';
-          if (/\brina\s+wulandari\b/i.test(savedLastName)) {
-            localStorage.setItem('kdkmp_last_employee_name', managerName);
-          }
-
-          localStorage.setItem(renameRinaKey, '1');
-          if (renamedAny) {
-            baseState = {
-              ...baseState,
-              activeLogin: nextActiveLogin,
-              activeShift:
-                nextActiveShift && nextActiveShift.openedBy !== baseState.activeShift?.openedBy
-                  ? { ...nextActiveShift, syncStatus: 'pending' as const }
-                  : nextActiveShift,
-              transactions: nextTransactions,
-              attendance: nextAttendance,
-              loginLogs: nextLoginLogs,
-              shifts: nextShifts,
-              auditLogs: nextAuditLogs,
-            };
-            void saveStoredState(baseState);
-          }
-        }
-      } catch {
-        // Ignore storage restrictions
-      }
-
-      if (baseState.activeLogin && !baseState.activeLogin.photo) {
-        const mergedLog = baseState.loginLogs.find((l) => l.id === baseState.activeLogin?.id);
-        if (mergedLog?.photo) {
-          baseState = {
-            ...baseState,
-            activeLogin: { ...baseState.activeLogin, photo: mergedLog.photo },
-          };
-        }
-      }
-
-      stateRef.current = baseState;
-      setState(baseState);
-
-      if (baseState.activeLogin) {
-        const restoredRole: Role = deviceSession?.role === 'pengawas' ? 'pengawas' : 'kasir';
-        setRole(restoredRole);
-        const restoredPerms = getPositionPermissions(baseState.activeLogin.position, restoredRole, false);
-        const restoredTab =
-          deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)
-            ? deviceSession.activeTab
-            : 'dashboard';
-        if (deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)) {
-          setActiveTab(deviceSession.activeTab);
-        }
-        saveDeviceSession({
-          activeLogin: baseState.activeLogin,
-          role: restoredRole === 'pengawas' ? 'pengawas' : 'kasir',
-          activeTab: restoredTab,
-          deviceId: deviceIdRef.current,
-          sessionToken: sessionTokenRef.current || undefined,
-          savedAt: new Date().toISOString(),
-        });
-        void saveStoredState(baseState);
-
-        if (liveEnvelope) {
-          const loginToVerify = baseState.activeLogin;
+        if (nextState.activeLogin) {
+          const loginToVerify = nextState.activeLogin;
+          const deviceSession = getDeviceSession();
+          const restoredRole: Role = deviceSession?.role === 'pengawas' ? 'pengawas' : 'kasir';
+          const restoredPerms = getPositionPermissions(loginToVerify.position, restoredRole, false);
+          const restoredTab =
+            deviceSession?.activeTab && restoredPerms.allowedTabs.includes(deviceSession.activeTab)
+              ? deviceSession.activeTab
+              : 'dashboard';
           void claimAccountSession({
             name: loginToVerify.name,
             position: loginToVerify.position,
@@ -999,9 +1054,6 @@ export default function App() {
             }
           });
         }
-      } else {
-        sessionTokenRef.current = '';
-        saveDeviceSession(null);
       }
 
       const centralUrl =
@@ -1038,8 +1090,8 @@ export default function App() {
         setNeedsAdminSetup(Boolean(authStatus.needsSetup));
         setUsesEnvPasscode(Boolean(authStatus.usesEnvPasscode));
       }
-      setReady(true);
     });
+
     return () => {
       active = false;
     };
@@ -1052,6 +1104,9 @@ export default function App() {
     let closed = false;
     let es: EventSource | null = null;
     let reconcileInFlight = false;
+    let lastReconcileAt = 0;
+    let lastVerifyAt = 0;
+    let lastLiveToastAt = 0;
 
     const bootstrapServerIfEmpty = () => {
       if (!navigator.onLine) return;
@@ -1123,6 +1178,11 @@ export default function App() {
             payload.sharedGasSource,
             payload.hasServerGasToken
           );
+          if (typeof payload.martAppUrl === 'string' && payload.martAppUrl !== (tenantRef.current.martAppUrl || '')) {
+            const nextTenant = { ...tenantRef.current, martAppUrl: payload.martAppUrl };
+            tenantRef.current = nextTenant;
+            replaceTenantConfig(nextTenant);
+          }
 
           if (
             payload.initialized &&
@@ -1220,6 +1280,7 @@ export default function App() {
           const payload = JSON.parse((ev as MessageEvent).data) as {
             onlineUsers?: LiveOnlineUser[];
             activeSessions?: PublicAccountSession[];
+            martAppUrl?: string;
           };
           if (Array.isArray(payload.onlineUsers)) {
             setOnlineUsers(payload.onlineUsers);
@@ -1227,8 +1288,35 @@ export default function App() {
           if (Array.isArray(payload.activeSessions)) {
             setActiveSessions(payload.activeSessions);
           }
+          if (typeof payload.martAppUrl === 'string' && payload.martAppUrl !== (tenantRef.current.martAppUrl || '')) {
+            const nextTenant = { ...tenantRef.current, martAppUrl: payload.martAppUrl };
+            tenantRef.current = nextTenant;
+            replaceTenantConfig(nextTenant);
+          }
         } catch {
           // ignore
+        }
+      });
+
+      es.addEventListener('marketplace-order', (ev) => {
+        if (closed) return;
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as {
+            order?: Record<string, unknown>;
+          };
+          if (!payload.order) return;
+          const [incoming] = normalizeMarketplaceRows([payload.order]);
+          if (!incoming) return;
+          setMarketplaceOrders((prev) => {
+            const filtered = prev.filter((o) => o.orderId !== incoming.orderId);
+            return [incoming, ...filtered];
+          });
+          notify(
+            `Pesanan baru dari KDKMP Mart: ${incoming.orderId} (${incoming.customerName} · ${formatRp(incoming.total)})`,
+            'info'
+          );
+        } catch {
+          // ignore malformed event
         }
       });
 
@@ -1407,8 +1495,12 @@ export default function App() {
             payload.action !== 'sync-status' &&
             payload.action !== 'bootstrap'
           ) {
-            const actorLabel = payload.actor?.name ? `${payload.actor.name}: ` : '';
-            notify(`Live · ${actorLabel}${payload.summary}`, 'info');
+            const nowMs = Date.now();
+            if (nowMs - lastLiveToastAt >= 1800) {
+              lastLiveToastAt = nowMs;
+              const actorLabel = payload.actor?.name ? `${payload.actor.name}: ` : '';
+              notify(`Live · ${actorLabel}${payload.summary}`, 'info');
+            }
           }
         } catch {
           // ignore
@@ -1421,8 +1513,11 @@ export default function App() {
       });
     };
 
-    const reconcileWithServer = async () => {
+    const reconcileWithServer = async (force = false) => {
       if (closed || reconcileInFlight || !navigator.onLine) return;
+      const nowMs = Date.now();
+      if (!force && nowMs - lastReconcileAt < 3000) return;
+      lastReconcileAt = nowMs;
       reconcileInFlight = true;
       try {
         const ping = await fetchLivePing();
@@ -1441,7 +1536,9 @@ export default function App() {
         }
 
         const currentLogin = stateRef.current.activeLogin;
-        if (currentLogin) {
+        const sseHealthy = Boolean(es && es.readyState === EventSource.OPEN);
+        if (currentLogin && (!sseHealthy || Date.now() - lastVerifyAt >= 40000)) {
+          lastVerifyAt = Date.now();
           const verifyRes = await claimAccountSession({
             name: currentLogin.name,
             position: currentLogin.position,
@@ -1511,25 +1608,26 @@ export default function App() {
       } else {
         setLiveStatus('connected');
       }
-      void reconcileWithServer();
+      void reconcileWithServer(true);
     };
     const handleOffline = () => {
       setLiveStatus('offline');
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void reconcileWithServer();
+        void reconcileWithServer(false);
       }
     };
     const handleFocus = () => {
-      void reconcileWithServer();
+      void reconcileWithServer(false);
     };
 
     const healthTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void reconcileWithServer();
-      }
-    }, 15000);
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      const sseOpen = Boolean(es && es.readyState === EventSource.OPEN);
+      if (sseOpen && Date.now() - lastReconcileAt < 45000) return;
+      void reconcileWithServer(false);
+    }, 20000);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -1566,10 +1664,17 @@ export default function App() {
     state.activeLogin?.shift,
   ]);
 
-  // Persist full state (including per-device activeLogin) across web & installed PWA closes until Close Shift / explicit logout
+  // Debounce heavy IndexedDB persistence (600ms) while keeping device session metadata instant
   useEffect(() => {
     if (!ready) return;
-    void saveStoredState(state);
+    const timer = window.setTimeout(() => {
+      void saveStoredState(state);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [ready, state]);
+
+  useEffect(() => {
+    if (!ready) return;
     if (state.activeLogin) {
       saveDeviceSession({
         activeLogin: state.activeLogin,
@@ -1582,7 +1687,7 @@ export default function App() {
     } else {
       saveDeviceSession(null);
     }
-  }, [ready, state, role, activeTab]);
+  }, [ready, state.activeLogin, role, activeTab]);
 
   // Flush session synchronously when browser tab or installed PWA is closed/backgrounded
   useEffect(() => {
@@ -2368,6 +2473,26 @@ export default function App() {
       };
       gasConfigRef.current = nextGas;
       setGasConfig(nextGas);
+      if (adminTokenRef.current) {
+        void fetch('/api/cloud/save-mart-link', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminTokenRef.current}`,
+          },
+          body: JSON.stringify({
+            martAppUrl: switched.config.martAppUrl || '',
+            martProfile: {
+              tenantId: switched.config.tenantId,
+              coopName: switched.config.coopName,
+              coopTagline: switched.config.coopTagline,
+              coopAddress: switched.config.coopAddress,
+              themeColor: switched.config.themeColor,
+              accentColor: switched.config.accentColor,
+            },
+          }),
+        }).catch(() => {});
+      }
     },
     [replaceTenantConfig]
   );
@@ -2393,57 +2518,255 @@ export default function App() {
     setCentralGasSource('none');
   }, [replaceTenantConfig]);
 
-  // Public Marketplace Orders (Order_Marketplace tab) handlers
-  const handleRefreshMarketplaceOrders = useCallback(async () => {
+  const syncPublicCatalogSilent = useCallback(async (productsList: Product[]) => {
     const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
-    if (!targetUrl) {
-      notify('Hubungkan URL Web App GAS terlebih dahulu pada Sinkronisasi Cloud.', 'warning');
-      return;
-    }
-    setMarketplaceLoading(true);
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (adminTokenRef.current) headers.Authorization = `Bearer ${adminTokenRef.current}`;
-      const res = await fetch('/api/cloud/marketplace-orders', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          url: targetUrl,
-          syncToken: tenantRef.current.apiToken || undefined,
-          tenantId: tenantRef.current.tenantId,
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-        errorCode?: string;
-        rows?: Array<Record<string, unknown>>;
-      };
-      if (!json.ok) {
-        if (json.errorCode === 'TENANT_MISMATCH') {
-          setTenantMismatchError(
-            json.error || 'TENANT_MISMATCH: Akses Order_Marketplace diblokir.'
-          );
-        }
-        notify(json.error || 'Gagal memuat pesanan marketplace.', 'error');
+    if (!targetUrl || !adminTokenRef.current || !navigator.onLine || tenantMismatchRef.current) return;
+    await publishCatalogToCloud({
+      url: targetUrl,
+      syncToken: tenantRef.current.apiToken || undefined,
+      tenantId: tenantRef.current.tenantId,
+      adminToken: adminTokenRef.current,
+      products: productsList,
+    }).catch(() => {});
+  }, []);
+
+  const handleSaveMartLink = useCallback(
+    async (martAppUrl: string) => {
+      if (!isAdminAuthenticated || !adminTokenRef.current) {
+        notify('Hanya Admin yang dapat menyimpan tautan aplikasi KDKMP Mart.', 'error');
         return;
       }
-      setTenantMismatchError(null);
-      const parsed = normalizeMarketplaceRows(Array.isArray(json.rows) ? json.rows : []);
-      setMarketplaceOrders(parsed);
-      const baruCount = parsed.filter((o) => o.statusOrder === 'BARU').length;
-      notify(
-        parsed.length > 0
-          ? `${parsed.length} pesanan marketplace dimuat (${baruCount} berstatus BARU).`
-          : 'Belum ada pesanan baru di tab Order_Marketplace.',
-        'info'
-      );
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal menghubungi server.', 'error');
-    } finally {
-      setMarketplaceLoading(false);
+      const cleanUrl = martAppUrl.trim();
+      const curTenant = tenantRef.current;
+      try {
+        const res = await fetch('/api/cloud/save-mart-link', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminTokenRef.current}`,
+          },
+          body: JSON.stringify({
+            martAppUrl: cleanUrl,
+            martProfile: {
+              tenantId: curTenant.tenantId,
+              coopName: curTenant.coopName,
+              coopTagline: curTenant.coopTagline,
+              coopAddress: curTenant.coopAddress,
+              themeColor: curTenant.themeColor,
+              accentColor: curTenant.accentColor,
+            },
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!res.ok || !json.ok) {
+          notify(json.error || 'Gagal menyimpan tautan KDKMP Mart.', 'error');
+          return;
+        }
+        const nextTenant = { ...curTenant, martAppUrl: cleanUrl };
+        tenantRef.current = nextTenant;
+        replaceTenantConfig(nextTenant);
+
+        const gasUrl = (gasConfigRef.current.url || curTenant.gasWebAppUrl).trim();
+        if (gasUrl && navigator.onLine) {
+          void fetch('/api/cloud/save-config', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminTokenRef.current}`,
+            },
+            body: JSON.stringify({
+              url: gasUrl,
+              syncToken: curTenant.apiToken || undefined,
+              tenantId: curTenant.tenantId,
+              config: {
+                tenantId: curTenant.tenantId,
+                coopName: curTenant.coopName,
+                coopTagline: curTenant.coopTagline,
+                coopAddress: curTenant.coopAddress,
+                ownerEmail: curTenant.ownerEmail,
+                themeColor: curTenant.themeColor,
+                accentColor: curTenant.accentColor,
+                martAppUrl: cleanUrl,
+              },
+            }),
+          }).catch(() => {});
+        }
+        notify(
+          cleanUrl
+            ? 'Tautan KDKMP Mart berhasil disimpan & disinkronkan.'
+            : 'Tautan KDKMP Mart dihapus.',
+          'success'
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Gagal menghubungi server.', 'error');
+      }
+    },
+    [isAdminAuthenticated, replaceTenantConfig, notify]
+  );
+
+  const handlePublishCatalogToMart = useCallback(async () => {
+    if (!isAdminAuthenticated || !adminTokenRef.current) {
+      notify('Masuk sebagai Admin untuk menyinkronkan katalog ke KDKMP Mart.', 'error');
+      return;
     }
-  }, [notify]);
+    const productsList = stateRef.current.products || [];
+    setPublishingCatalog(true);
+    try {
+      // Always update liveStore bridge first so /api/public/catalog has newest stock & visibility
+      emitLiveDelta(
+        'mart-catalog',
+        `Sinkronisasi katalog KDKMP Mart (${productsList.length} SKU)`,
+        { products: productsList },
+        { flags: { changedProductIds: productsList.map((p) => p.id) } }
+      );
+      const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
+      if (!targetUrl) {
+        const visibleCount = productsList.filter((p) => p.publishToMart !== false).length;
+        notify(
+          `${visibleCount} produk aktif tersedia di Server Bridge KDKMP Mart (/api/public/catalog).`,
+          'success'
+        );
+        return;
+      }
+      const res = await publishCatalogToCloud({
+        url: targetUrl,
+        syncToken: tenantRef.current.apiToken || undefined,
+        tenantId: tenantRef.current.tenantId,
+        adminToken: adminTokenRef.current,
+        products: productsList,
+      });
+      if (!res.ok) {
+        if (res.errorCode === 'TENANT_MISMATCH') {
+          setTenantMismatchError(res.error || 'TENANT_MISMATCH');
+        }
+        notify(res.error || 'Gagal menyinkronkan Katalog_Publik.', 'error');
+        return;
+      }
+      const visibleCount = productsList.filter((p) => p.publishToMart !== false).length;
+      notify(
+        `${res.count} SKU disinkronkan ke tab Katalog_Publik & Server Bridge (${visibleCount} tampil di KDKMP Mart).`,
+        'success'
+      );
+    } finally {
+      setPublishingCatalog(false);
+    }
+  }, [isAdminAuthenticated, emitLiveDelta, notify]);
+
+  const handleToggleProductMart = useCallback(
+    (productId: string, nextPublish: boolean) => {
+      if (!isAdminAuthenticated || readOnly) {
+        notify('Hanya Admin terverifikasi yang dapat mengatur visibilitas produk KDKMP Mart.', 'error');
+        return;
+      }
+      const prev = stateRef.current;
+      const target = prev.products.find((p) => p.id === productId);
+      if (!target) return;
+      const updatedProd: Product = {
+        ...target,
+        publishToMart: nextPublish,
+        syncStatus: 'pending',
+      };
+      const updatedProducts = prev.products.map((p) => (p.id === productId ? updatedProd : p));
+      const next = appendAudit(
+        { ...prev, products: updatedProducts },
+        'Etalase KDKMP Mart',
+        target.id,
+        `${target.name} → ${nextPublish ? 'TAMPIL' : 'ARSIP'}`,
+        role
+      );
+      stateRef.current = next;
+      setState(next);
+      void saveStoredState(next);
+      emitLiveDelta(
+        'mart-visibility',
+        `${target.name} ${nextPublish ? 'ditampilkan di' : 'diarsipkan dari'} KDKMP Mart`,
+        {
+          products: [updatedProd],
+          auditLogs: next.auditLogs.slice(0, 1),
+        },
+        { flags: { changedProductIds: [target.id] } }
+      );
+      void syncPublicCatalogSilent(updatedProducts);
+      notify(
+        `${target.name} sekarang berstatus ${nextPublish ? 'TAMPIL' : 'ARSIP'} di etalase KDKMP Mart.`,
+        'success'
+      );
+    },
+    [isAdminAuthenticated, readOnly, role, emitLiveDelta, syncPublicCatalogSilent, notify]
+  );
+
+  // Public Marketplace Orders (Server Bridge + Order_Marketplace tab) handlers
+  const fetchMarketplaceOrders = useCallback(
+    async (silent: boolean) => {
+      const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
+      setMarketplaceLoading(true);
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (adminTokenRef.current) headers.Authorization = `Bearer ${adminTokenRef.current}`;
+        const res = await fetch('/api/cloud/marketplace-orders', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...(targetUrl ? { url: targetUrl } : {}),
+            syncToken: tenantRef.current.apiToken || undefined,
+            tenantId: tenantRef.current.tenantId,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          errorCode?: string;
+          rows?: Array<Record<string, unknown>>;
+        };
+        if (!json.ok) {
+          if (json.errorCode === 'TENANT_MISMATCH') {
+            setTenantMismatchError(
+              json.error || 'TENANT_MISMATCH: Akses Order_Marketplace diblokir.'
+            );
+          }
+          if (!silent) {
+            notify(json.error || 'Gagal memuat pesanan marketplace.', 'error');
+          }
+          return;
+        }
+        setTenantMismatchError(null);
+        const parsed = normalizeMarketplaceRows(Array.isArray(json.rows) ? json.rows : []);
+        setMarketplaceOrders(parsed);
+        if (!silent) {
+          const baruCount = parsed.filter((o) => o.statusOrder === 'BARU').length;
+          notify(
+            parsed.length > 0
+              ? `${parsed.length} pesanan KDKMP Mart dimuat (${baruCount} berstatus BARU).`
+              : 'Belum ada pesanan baru dari KDKMP Mart.',
+            'info'
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          notify(err instanceof Error ? err.message : 'Gagal menghubungi server.', 'error');
+        }
+      } finally {
+        setMarketplaceLoading(false);
+      }
+    },
+    [notify]
+  );
+
+  const handleRefreshMarketplaceOrders = useCallback(async () => {
+    await fetchMarketplaceOrders(false);
+  }, [fetchMarketplaceOrders]);
+
+  useEffect(() => {
+    if (
+      (activeTab === 'pos' || activeTab === 'gudang') &&
+      marketplaceOrders.length === 0 &&
+      !marketplaceLoading &&
+      !tenantMismatchError
+    ) {
+      void fetchMarketplaceOrders(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const handleProcessMarketplaceOrder = useCallback(
     async (order: MarketplaceOrder) => {
@@ -2572,10 +2895,10 @@ export default function App() {
         { flags: { changedProductIds: changedIds } }
       );
 
-      // Update status_order = SELESAI & pos_ref_id on Google Sheets Order_Marketplace
+      // Update status_order = SELESAI & pos_ref_id on Server Bridge + Google Sheets Order_Marketplace
       const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
       let remoteUpdated = false;
-      if (targetUrl && navigator.onLine) {
+      if (navigator.onLine) {
         try {
           const headers: Record<string, string> = { 'Content-Type': 'application/json' };
           if (adminTokenRef.current) headers.Authorization = `Bearer ${adminTokenRef.current}`;
@@ -2583,7 +2906,7 @@ export default function App() {
             method: 'POST',
             headers,
             body: JSON.stringify({
-              url: targetUrl,
+              ...(targetUrl ? { url: targetUrl } : {}),
               syncToken: tenantRef.current.apiToken || undefined,
               tenantId: tenantRef.current.tenantId,
               orderId: order.orderId,
@@ -2625,6 +2948,8 @@ export default function App() {
         });
       }
 
+      void syncPublicCatalogSilent(updatedProducts);
+
       setMarketplaceOrders((list) =>
         list.map((o) =>
           o.orderId === order.orderId
@@ -2641,12 +2966,14 @@ export default function App() {
       setMarketplaceProcessingId(null);
       notify(
         remoteUpdated
-          ? `Pesanan ${order.orderId} diproses ke POS (${posRefId}), stok dipotong & status SELESAI di Sheets.`
+          ? targetUrl
+            ? `Pesanan ${order.orderId} diproses ke POS (${posRefId}), stok dipotong & status SELESAI di Sheets.`
+            : `Pesanan ${order.orderId} diproses ke POS (${posRefId}) & stok dipotong.`
           : `Pesanan ${order.orderId} masuk POS (${posRefId}) & stok dipotong. Pembaruan Sheets masuk antrean outbox.`,
         'success'
       );
     },
-    [readOnly, adminUsername, role, emitLiveDelta, notify]
+    [readOnly, adminUsername, role, emitLiveDelta, syncPublicCatalogSilent, notify]
   );
 
   // Domain mutation handlers
@@ -3773,6 +4100,7 @@ export default function App() {
       },
       { flags: { changedProductIds: [prod.id] } }
     );
+    void syncPublicCatalogSilent(updatedProducts);
     notify('Mutasi gudang berhasil disimpan.');
   };
 
@@ -3821,7 +4149,8 @@ export default function App() {
       },
       { flags: { changedProductIds: [prod.id] } }
     );
-    notify(`Harga ${prod.name} diperbarui menjadi ${formatRp(nextSell)} dan langsung berlaku di POS.`);
+    void syncPublicCatalogSilent(updatedProducts);
+    notify(`Harga ${prod.name} diperbarui menjadi ${formatRp(nextSell)} dan langsung berlaku di POS & KDKMP Mart.`);
   };
 
   const handleSaveGoodsReceipt = (receipt: GoodsReceipt, updateStock: boolean) => {
@@ -3907,6 +4236,9 @@ export default function App() {
       },
       changedProductIds.length > 0 ? { flags: { changedProductIds } } : undefined
     );
+    if (changedProductIds.length > 0) {
+      void syncPublicCatalogSilent(updatedProducts);
+    }
 
     const stockNote =
       newStockLogs.length > 0
@@ -4977,6 +5309,7 @@ export default function App() {
         return { ok: false, error: 'Sesi Admin diperlukan untuk menjalankan analisis AI.' };
       }
       try {
+        const { buildReportAiMetrics } = await import('./lib/reports');
         const res = await fetch('/api/reports/ai-analysis', {
           method: 'POST',
           headers: {
@@ -5102,12 +5435,10 @@ export default function App() {
     const attemptSignature = `${adminToken ? adminToken.slice(0, 8) : ''}:${todayKey}`;
     if (autoExportAttemptedKeyRef.current === attemptSignature) return;
 
-    const pendingTargets = (['mingguan', 'bulanan', 'tahunan'] as const)
-      .filter((p) => reportExportStatus.autoExportEnabled[p])
-      .map((p) => getLastCompletedPeriodRef(p))
-      .filter((target) => !reportExportStatus.exportedPeriods[`${target.period}:${target.label}`]);
-
-    if (pendingTargets.length === 0) {
+    const enabledPeriods = (['mingguan', 'bulanan', 'tahunan'] as const).filter(
+      (p) => reportExportStatus.autoExportEnabled[p]
+    );
+    if (enabledPeriods.length === 0) {
       autoExportAttemptedKeyRef.current = attemptSignature;
       return;
     }
@@ -5116,6 +5447,22 @@ export default function App() {
     let cancelled = false;
 
     (async () => {
+      const {
+        computeComprehensiveReportData,
+        exportExecutiveReportToExcel,
+        getLastCompletedPeriodRef,
+      } = await import('./lib/reports');
+      if (cancelled) return;
+
+      const pendingTargets = enabledPeriods
+        .map((p) => getLastCompletedPeriodRef(p))
+        .filter((target) => !reportExportStatus.exportedPeriods[`${target.period}:${target.label}`]);
+
+      if (pendingTargets.length === 0) return;
+
+      const { exportExecutiveReportToPdf } = await import('./lib/executiveReportPdf');
+      if (cancelled) return;
+
       setAutoExportRunning(true);
       const exportedLabels: string[] = [];
       let aiFailedReason = '';
@@ -5208,12 +5555,14 @@ export default function App() {
   ]);
 
   // Exports & Imports
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const { exportAllToExcel } = await import('./lib/reports');
     exportAllToExcel(state);
     notify('File Excel (.xlsx) multi-sheet berhasil diunduh.');
   };
 
   const handleExportZip = async () => {
+    const { downloadImagesZIP } = await import('./lib/reports');
     const count = await downloadImagesZIP(state);
     if (count === 0) {
       notify('Belum ada foto tersimpan untuk di-ZIP.', 'warning');
@@ -5831,7 +6180,7 @@ export default function App() {
   }
 
   const sharedPostActionModals = (
-    <>
+    <Suspense fallback={null}>
       <ReceiptModal
         open={Boolean(receipt) && !waReportTarget}
         title={receipt?.title || 'Dokumen'}
@@ -5906,7 +6255,7 @@ export default function App() {
       <div id="print-root" className="hidden">
         <pre className="whitespace-pre-wrap m-0">{printContent}</pre>
       </div>
-    </>
+    </Suspense>
   );
 
   if (!state.activeLogin) {
@@ -6400,7 +6749,14 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'dashboard' && permissions.allowedTabs.includes('dashboard') && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs font-medium text-slate-500">
+                Memuat modul...
+              </div>
+            }
+          >
+            {activeTab === 'dashboard' && permissions.allowedTabs.includes('dashboard') && (
             <DashboardView
               state={state}
               isAdmin={isAdminAuthenticated}
@@ -6445,6 +6801,7 @@ export default function App() {
               marketplaceLoading={marketplaceLoading}
               marketplaceTenantMismatch={tenantMismatchError}
               marketplaceProcessingId={marketplaceProcessingId}
+              martAppUrl={tenant.martAppUrl}
               onRefreshMarketplaceOrders={handleRefreshMarketplaceOrders}
               onProcessMarketplaceOrder={handleProcessMarketplaceOrder}
               onOpenCloudSettings={isAdminAuthenticated ? () => setCloudModalOpen(true) : undefined}
@@ -6534,6 +6891,10 @@ export default function App() {
               marketplaceLoading={marketplaceLoading}
               marketplaceTenantMismatch={tenantMismatchError}
               marketplaceProcessingId={marketplaceProcessingId}
+              martAppUrl={tenant.martAppUrl}
+              publishingCatalog={publishingCatalog}
+              onToggleProductMart={handleToggleProductMart}
+              onPublishCatalogToMart={handlePublishCatalogToMart}
               onRefreshMarketplaceOrders={handleRefreshMarketplaceOrders}
               onProcessMarketplaceOrder={handleProcessMarketplaceOrder}
               onOpenCloudSettings={isAdminAuthenticated ? () => setCloudModalOpen(true) : undefined}
@@ -6669,6 +7030,7 @@ export default function App() {
               onNotify={notify}
             />
           )}
+          </Suspense>
         </main>
       </div>
 
@@ -6908,7 +7270,8 @@ export default function App() {
       {toastLayer}
 
       {/* Modals */}
-      <AdminAuthModal
+      <Suspense fallback={null}>
+        <AdminAuthModal
         mode={authModalMode}
         usesEnvPasscode={usesEnvPasscode}
         onClose={() => setAuthModalMode(null)}
@@ -6929,12 +7292,23 @@ export default function App() {
           syncing={syncing}
           pulling={pulling}
           tenantMismatchError={tenantMismatchError}
+          productCount={state.products.length}
+          publishedProductCount={state.products.filter((p) => p.publishToMart !== false).length}
+          martOrderCount={marketplaceOrders.length}
+          publishingCatalog={publishingCatalog}
           onClose={() => setCloudModalOpen(false)}
           onSaveUrl={handleSaveGasUrl}
           onSyncNow={handleSyncNow}
           onPullLive={handlePullLive}
           onActivateTenant={handleActivateTenant}
           onResetToDemo={handleResetToDemo}
+          onSaveMartLink={handleSaveMartLink}
+          onPublishCatalog={handlePublishCatalogToMart}
+          onRefreshMarketplaceOrders={handleRefreshMarketplaceOrders}
+          onOpenMarketplaceOrders={() => {
+            setCloudModalOpen(false);
+            setActiveTab('pos');
+          }}
           onClearTenantMismatch={() => setTenantMismatchError(null)}
           onOpenLegacyImport={() => setLegacyImportOpen(true)}
           onNotify={notify}
@@ -7023,6 +7397,7 @@ export default function App() {
           }}
         />
       )}
+      </Suspense>
 
       {sharedPostActionModals}
 

@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 
@@ -31,6 +32,7 @@ const sessions = new Map<string, SessionRecord>();
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const ocrAttempts = new Map<string, { count: number; resetAt: number }>();
+const publicOrderAttempts = new Map<string, { count: number; resetAt: number }>();
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -122,6 +124,71 @@ function checkRateLimit(
   }
   existing.count += 1;
   return true;
+}
+
+function sweepExpiredRateLimits(bucket: Map<string, { count: number; resetAt: number }>, now = Date.now()): void {
+  for (const [key, entry] of bucket.entries()) {
+    if (now > entry.resetAt) {
+      bucket.delete(key);
+    }
+  }
+}
+
+interface VersionedJsonCache {
+  version: number;
+  etag: string;
+  jsonBuf: Buffer;
+  gzipBuf: Buffer;
+}
+
+function buildVersionedJsonCache(version: number, payload: unknown): VersionedJsonCache {
+  const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const gzipBuf = jsonBuf.length > 1024 ? zlib.gzipSync(jsonBuf, { level: 4 }) : jsonBuf;
+  return {
+    version,
+    etag: `"v${version}-${jsonBuf.length}"`,
+    jsonBuf,
+    gzipBuf,
+  };
+}
+
+function sendCachedJsonResponse(req: Request, res: Response, cache: VersionedJsonCache): void {
+  res.setHeader('ETag', cache.etag);
+  res.setHeader('Cache-Control', 'no-cache');
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (typeof ifNoneMatch === 'string' && ifNoneMatch === cache.etag) {
+    res.status(304).end();
+    return;
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (cache.gzipBuf !== cache.jsonBuf && /\bgzip\b/i.test(acceptEnc)) {
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(cache.gzipBuf);
+    return;
+  }
+  res.send(cache.jsonBuf);
+}
+
+function sendCompressedJson(req: Request, res: Response, payload: unknown, statusCode = 200): void {
+  const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  res.status(statusCode);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (jsonBuf.length > 2048 && /\bgzip\b/i.test(acceptEnc)) {
+    zlib.gzip(jsonBuf, { level: 4 }, (err, gz) => {
+      if (err) {
+        res.send(jsonBuf);
+        return;
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.send(gz);
+    });
+    return;
+  }
+  res.send(jsonBuf);
 }
 
 function extractBearerToken(req: Request): string | null {
@@ -337,6 +404,73 @@ const cloudMarketplaceCompleteSchema = z.object({
   posRefId: z.string().min(1).max(120),
   processedBy: z.string().max(120).optional(),
   statusOrder: z.enum(['SELESAI', 'DIPROSES', 'BATAL']).default('SELESAI'),
+});
+
+function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const cloudPublishCatalogSchema = z.object({
+  url: z.string().max(500).optional(),
+  syncToken: z.string().max(256).optional(),
+  tenantId: z.string().max(120).optional(),
+  rows: z.array(z.record(z.string(), z.unknown())).min(1).max(1000),
+});
+
+const cloudTestCatalogSchema = z.object({
+  url: z.string().max(500).optional(),
+  tenantId: z.string().max(120).optional(),
+});
+
+const cloudSaveMartLinkSchema = z.object({
+  martAppUrl: z.string().max(500).optional().default(''),
+  martProfile: z
+    .object({
+      tenantId: z.string().max(120),
+      coopName: z.string().max(160),
+      coopTagline: z.string().max(240).optional().default(''),
+      coopAddress: z.string().max(320).optional().default(''),
+      themeColor: z.string().max(20).optional().default('#1B5E20'),
+      accentColor: z.string().max(20).optional().default('#D4A017'),
+    })
+    .optional(),
+});
+
+const publicOrderSchema = z.object({
+  tenantId: z.string().max(120).optional(),
+  customerName: z.string().trim().min(1).max(120).optional(),
+  nama_pembeli: z.string().trim().min(1).max(120).optional(),
+  customerPhone: z.string().trim().max(40).optional(),
+  no_hp: z.string().trim().max(40).optional(),
+  customerAddress: z.string().trim().max(400).optional(),
+  alamat: z.string().trim().max(400).optional(),
+  paymentMethod: z.string().trim().max(60).optional(),
+  metode_bayar: z.string().trim().max(60).optional(),
+  notes: z.string().trim().max(400).optional(),
+  catatan: z.string().trim().max(400).optional(),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().max(120).optional(),
+        product_id: z.string().max(120).optional(),
+        id: z.string().max(120).optional(),
+        sku: z.string().max(80).optional(),
+        name: z.string().max(160).optional(),
+        nama: z.string().max(160).optional(),
+        qty: z.number().finite().positive().max(10000),
+        price: z.number().finite().nonnegative().optional(),
+        harga: z.number().finite().nonnegative().optional(),
+      })
+    )
+    .min(1)
+    .max(100),
 });
 
 // Auth routes
@@ -2019,13 +2153,26 @@ app.post('/api/cloud/save-config', requireAdmin, async (req: Request, res: Respo
   }
 });
 
-// Pull public marketplace orders from Order_Marketplace tab
+// Pull public marketplace orders from Order_Marketplace tab (with Server Bridge fallback & merge)
 app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) => {
   const parsed = cloudMarketplaceOrdersSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ ok: false, error: 'Permintaan daftar pesanan tidak valid.' });
     return;
   }
+  const bridgeOrders = Array.isArray(liveStore.marketplaceOrders) ? liveStore.marketplaceOrders : [];
+  const requested = (parsed.data.url || '').trim();
+  const central = getCentralGasConfig();
+  if (!requested && !central.url) {
+    res.json({
+      ok: true,
+      source: 'bridge',
+      pulledAt: new Date().toISOString(),
+      rows: bridgeOrders,
+    });
+    return;
+  }
+
   const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
   if (!resolved.ok) {
     res.status(resolved.status).json({ ok: false, error: resolved.error });
@@ -2076,7 +2223,27 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
       : Array.isArray((json.data as Record<string, unknown> | undefined)?.Order_Marketplace)
         ? ((json.data as Record<string, unknown>).Order_Marketplace as Array<Record<string, unknown>>)
         : [];
-    res.json({ ok: true, pulledAt: json.pulledAt, rows: rawRows });
+    // Merge GAS rows with any bridge-submitted orders so neither source drops an order
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const r of bridgeOrders) {
+      const id = String(r.order_id ?? r.orderId ?? r.id ?? '').trim();
+      if (id) byId.set(id, r);
+    }
+    for (const r of rawRows) {
+      const id = String(r.order_id ?? r.orderId ?? r.id ?? '').trim();
+      if (!id) continue;
+      const prev = byId.get(id);
+      if (prev) {
+        const prevStatus = String(prev.status_order ?? prev.statusOrder ?? 'BARU').toUpperCase();
+        const nextStatus = String(r.status_order ?? r.statusOrder ?? 'BARU').toUpperCase();
+        if (prevStatus === 'SELESAI' && nextStatus === 'BARU') {
+          byId.set(id, { ...r, ...prev });
+          continue;
+        }
+      }
+      byId.set(id, r);
+    }
+    res.json({ ok: true, pulledAt: json.pulledAt, rows: Array.from(byId.values()) });
   } catch (err) {
     res.status(502).json({
       ok: false,
@@ -2085,13 +2252,46 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
   }
 });
 
-// Mark a marketplace order as SELESAI (or DIPROSES/BATAL) with pos_ref_id via upsertBatch
+// Mark a marketplace order as SELESAI (or DIPROSES/BATAL) with pos_ref_id via upsertBatch + local bridge store
 app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) => {
   const parsed = cloudMarketplaceCompleteSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ ok: false, error: 'Parameter update pesanan tidak valid.' });
     return;
   }
+
+  const orderId = parsed.data.orderId.trim();
+  const processedAt = new Date().toISOString();
+  const processedBy = (parsed.data.processedBy || 'Kasir').trim();
+  const posRefId = parsed.data.posRefId.trim();
+
+  // Always update local bridge store if this order exists there
+  if (Array.isArray(liveStore.marketplaceOrders) && liveStore.marketplaceOrders.length > 0) {
+    let touched = false;
+    liveStore.marketplaceOrders = liveStore.marketplaceOrders.map((row) => {
+      const rowId = String(row.order_id ?? row.orderId ?? row.id ?? '').trim();
+      if (rowId !== orderId) return row;
+      touched = true;
+      return {
+        ...row,
+        status_order: parsed.data.statusOrder,
+        pos_ref_id: posRefId,
+        processed_by: processedBy,
+        processed_at: processedAt,
+      };
+    });
+    if (touched) {
+      saveLiveStore(liveStore);
+    }
+  }
+
+  const requested = (parsed.data.url || '').trim();
+  const central = getCentralGasConfig();
+  if (!requested && !central.url) {
+    res.json({ ok: true, bridgeOnly: true });
+    return;
+  }
+
   const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
   if (!resolved.ok) {
     res.status(resolved.status).json({ ok: false, error: resolved.error });
@@ -2107,11 +2307,11 @@ app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) 
         tenantId: (parsed.data.tenantId || '').trim(),
         rows: [
           {
-            order_id: parsed.data.orderId.trim(),
+            order_id: orderId,
             status_order: parsed.data.statusOrder,
-            pos_ref_id: parsed.data.posRefId.trim(),
-            processed_by: (parsed.data.processedBy || 'Kasir').trim(),
-            processed_at: new Date().toISOString(),
+            pos_ref_id: posRefId,
+            processed_by: processedBy,
+            processed_at: processedAt,
           },
         ],
         ...(resolved.syncToken ? { syncToken: resolved.syncToken } : {}),
@@ -2153,6 +2353,407 @@ app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) 
       error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
     });
   }
+});
+
+// Admin-only: Publish / sync internal Gudang products to Katalog_Publik tab in Google Sheets
+app.post('/api/cloud/publish-catalog', requireAdmin, async (req: Request, res: Response) => {
+  const parsed = cloudPublishCatalogSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Daftar produk katalog tidak valid.' });
+    return;
+  }
+  const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return;
+  }
+  try {
+    const result = await fetchAppsScriptSafe(resolved.targetUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'upsertBatch',
+        sheet: 'Katalog_Publik',
+        keyField: 'id',
+        tenantId: (parsed.data.tenantId || '').trim(),
+        rows: parsed.data.rows,
+        ...(resolved.syncToken ? { syncToken: resolved.syncToken } : {}),
+      }),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({ ok: false, error: `Google Apps Script mengembalikan HTTP ${result.status}.` });
+      return;
+    }
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      [k: string]: unknown;
+    } = {};
+    try {
+      json = JSON.parse(result.text);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Respons Katalog_Publik bukan JSON valid.' });
+      return;
+    }
+    if (!json.ok) {
+      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 403).json({
+        ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
+        error: typeof json.error === 'string' ? json.error : 'Gagal menerbitkan katalog ke Sheets.',
+      });
+      return;
+    }
+    res.json({ ok: true, result: json });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+    });
+  }
+});
+
+// Test public getCatalog endpoint on GAS safely via server proxy
+app.post('/api/cloud/test-catalog', async (req: Request, res: Response) => {
+  const parsed = cloudTestCatalogSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Parameter tes katalog tidak valid.' });
+    return;
+  }
+  const resolved = resolveCloudTarget(req, parsed.data.url, undefined);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return;
+  }
+  try {
+    const u = validateAppsScriptUrl(resolved.targetUrl);
+    u.searchParams.set('action', 'getCatalog');
+    u.searchParams.set('t', String(Date.now()));
+    if (parsed.data.tenantId) u.searchParams.set('tenantId', parsed.data.tenantId.trim());
+    const result = await fetchAppsScriptSafe(u.toString(), { method: 'GET' });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({ ok: false, error: `Google Apps Script mengembalikan HTTP ${result.status}.` });
+      return;
+    }
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(result.text) as Record<string, unknown>;
+    } catch {
+      res.status(502).json({ ok: false, error: 'Respons getCatalog bukan JSON valid.' });
+      return;
+    }
+    if (!json.ok) {
+      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 502).json({
+        ok: false,
+        errorCode: json.errorCode,
+        error: typeof json.error === 'string' ? json.error : 'Endpoint getCatalog gagal.',
+      });
+      return;
+    }
+    res.json({ ok: true, catalog: json });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi endpoint getCatalog.',
+    });
+  }
+});
+
+// Admin-only: Persist linked KDKMP Mart app URL & non-sensitive storefront branding
+app.post('/api/cloud/save-mart-link', requireAdmin, (req: Request, res: Response) => {
+  const parsed = cloudSaveMartLinkSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Parameter tautan KDKMP Mart tidak valid.' });
+    return;
+  }
+  const cleanUrl = (parsed.data.martAppUrl || '').trim();
+  if (cleanUrl && !isSafeExternalHttpUrl(cleanUrl)) {
+    res.status(400).json({ ok: false, error: 'URL KDKMP Mart harus diawali https:// atau http://' });
+    return;
+  }
+  liveStore.martAppUrl = cleanUrl;
+  if (parsed.data.martProfile) {
+    liveStore.martProfile = {
+      tenantId: parsed.data.martProfile.tenantId.trim() || 'demo',
+      coopName: parsed.data.martProfile.coopName.trim() || 'KDKMP Digital',
+      coopTagline: (parsed.data.martProfile.coopTagline || '').trim(),
+      coopAddress: (parsed.data.martProfile.coopAddress || '').trim(),
+      themeColor: (parsed.data.martProfile.themeColor || '#1B5E20').trim(),
+      accentColor: (parsed.data.martProfile.accentColor || '#D4A017').trim(),
+    };
+  }
+  liveStore.updatedAt = new Date().toISOString();
+  publicCatalogCache = null;
+  publicLiveStateCache = null;
+  saveLiveStore(liveStore);
+  broadcastSseEvent('presence', {
+    onlineUsers: getOnlineUsersList(),
+    martAppUrl: liveStore.martAppUrl || '',
+  });
+  res.json({
+    ok: true,
+    martAppUrl: liveStore.martAppUrl || '',
+    martProfile: liveStore.martProfile || null,
+  });
+});
+
+// Serve unified Google Apps Script gatekeeper template directly (no secrets inside)
+app.get(['/api/code-gs', '/code.gs', '/apps-script/Code.gs'], (req: Request, res: Response) => {
+  const codePath = path.resolve(ROOT_DIR, 'apps-script', 'Code.gs');
+  try {
+    const content = fs.readFileSync(codePath, 'utf-8');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', 'attachment; filename="Code.gs"');
+    }
+    res.send(content);
+  } catch {
+    res.status(404).type('text/plain').send('File apps-script/Code.gs tidak ditemukan.');
+  }
+});
+
+// Scoped Public CORS Middleware (strictly ONLY for /api/public/* storefront bridge)
+app.use('/api/public', (req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (
+    typeof origin === 'string' &&
+    (/^https:\/\/[a-zA-Z0-9._-]+(?::\d+)?$/.test(origin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin))
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
+// Public Storefront Bridge 1: Non-sensitive cooperative branding & metadata
+app.get('/api/public/info', (_req: Request, res: Response) => {
+  const central = getCentralGasConfig();
+  const profile = liveStore.martProfile;
+  res.json({
+    ok: true,
+    bridgeVersion: '1.0',
+    tenantId: profile?.tenantId || 'demo',
+    coopName: profile?.coopName || 'KDKMP Digital',
+    coopTagline: profile?.coopTagline || 'Koperasi Desa/Kelurahan Merah Putih',
+    coopAddress: profile?.coopAddress || '',
+    themeColor: profile?.themeColor || '#1B5E20',
+    accentColor: profile?.accentColor || '#D4A017',
+    martAppUrl: liveStore.martAppUrl || '',
+    gasConfigured: Boolean(central.url),
+    time: new Date().toISOString(),
+  });
+});
+
+let publicCatalogCache: {
+  tenantId: string;
+  cache: VersionedJsonCache;
+} | null = null;
+
+// Public Storefront Bridge 2: Public product catalog (NEVER exposes buyPrice, NIK, KK, or tokens)
+app.get('/api/public/catalog', async (req: Request, res: Response) => {
+  const activeTenantId = liveStore.martProfile?.tenantId || 'demo';
+  if (
+    publicCatalogCache &&
+    publicCatalogCache.cache.version === liveStore.version &&
+    publicCatalogCache.tenantId === activeTenantId
+  ) {
+    sendCachedJsonResponse(req, res, publicCatalogCache.cache);
+    return;
+  }
+
+  const products = Array.isArray(liveStore.state.products) ? liveStore.state.products : [];
+  const publicItems = products
+    .filter((p) => p.publishToMart !== false)
+    .map((p) => ({
+      id: String(p.id || ''),
+      sku: String(p.sku || ''),
+      name: String(p.name || '-'),
+      category: String(p.category || 'Reguler'),
+      price: Math.max(0, Number(p.sellPrice ?? 0) || 0),
+      stock: Math.max(0, Number(p.stock ?? 0) || 0),
+      unit: String(p.unit || 'Pcs'),
+      description: String(p.martDescription || ''),
+      photoUrl: String(p.martPhotoUrl || ''),
+      status: 'TAMPIL',
+    }));
+
+  if (publicItems.length > 0) {
+    const built = buildVersionedJsonCache(liveStore.version, {
+      ok: true,
+      source: 'bridge',
+      tenantId: activeTenantId,
+      items: publicItems,
+      time: liveStore.updatedAt || new Date().toISOString(),
+    });
+    publicCatalogCache = { tenantId: activeTenantId, cache: built };
+    sendCachedJsonResponse(req, res, built);
+    return;
+  }
+
+  const central = getCentralGasConfig();
+  if (central.url) {
+    try {
+      const u = validateAppsScriptUrl(central.url);
+      u.searchParams.set('action', 'getCatalog');
+      const result = await fetchAppsScriptSafe(u.toString(), { method: 'GET' });
+      if (result.status >= 200 && result.status < 300) {
+        const parsed = JSON.parse(result.text) as { ok?: boolean; items?: unknown[]; tenantId?: string };
+        if (parsed.ok && Array.isArray(parsed.items)) {
+          res.json({
+            ok: true,
+            source: 'gas',
+            tenantId: parsed.tenantId || activeTenantId,
+            items: parsed.items,
+            time: new Date().toISOString(),
+          });
+          return;
+        }
+      }
+    } catch {
+      // fall through to empty list
+    }
+  }
+
+  res.json({
+    ok: true,
+    source: 'bridge',
+    tenantId: activeTenantId,
+    items: [],
+    time: new Date().toISOString(),
+  });
+});
+
+// Public Storefront Bridge 3: Receive customer checkout order from KDKMP Mart (append-only, rate-limited)
+app.post('/api/public/order', async (req: Request, res: Response) => {
+  if (!checkRateLimit(publicOrderAttempts, getClientIp(req), 120, 10 * 60 * 1000)) {
+    res.status(429).json({ ok: false, error: 'Terlalu banyak pengiriman pesanan. Coba beberapa menit lagi.' });
+    return;
+  }
+  const parsed = publicOrderSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Data pesanan KDKMP Mart tidak lengkap atau tidak valid.' });
+    return;
+  }
+
+  const requestedTenant = (parsed.data.tenantId || '').trim();
+  const activeTenant = (liveStore.martProfile?.tenantId || '').trim();
+  if (
+    requestedTenant &&
+    activeTenant &&
+    activeTenant !== 'demo' &&
+    requestedTenant !== 'demo' &&
+    requestedTenant !== activeTenant
+  ) {
+    res.status(409).json({
+      ok: false,
+      errorCode: 'TENANT_MISMATCH',
+      expectedTenantId: activeTenant,
+      error: `Storefront KDKMP Mart (${requestedTenant}) tidak cocok dengan tenant koperasi aktif (${activeTenant}).`,
+    });
+    return;
+  }
+
+  const d = parsed.data;
+  const products = Array.isArray(liveStore.state.products) ? liveStore.state.products : [];
+  const normalizedItems = d.items.map((it) => {
+    const prodId = String(it.productId ?? it.product_id ?? it.id ?? '').trim();
+    const sku = String(it.sku ?? '').trim();
+    const rawName = String(it.name ?? it.nama ?? 'Produk').trim();
+    const matched =
+      (prodId && products.find((p) => String(p.id) === prodId)) ||
+      (sku && products.find((p) => String(p.sku || '').trim().toUpperCase() === sku.toUpperCase())) ||
+      products.find((p) => String(p.name || '').trim().toLowerCase() === rawName.toLowerCase());
+    const unitPrice = matched
+      ? Math.max(0, Number(matched.sellPrice ?? 0) || 0)
+      : Math.max(0, Number(it.price ?? it.harga ?? 0) || 0);
+    const qty = Math.max(1, Math.round(it.qty));
+    return {
+      productId: matched ? String(matched.id) : prodId || undefined,
+      sku: matched ? String(matched.sku || '') : sku || undefined,
+      name: matched ? String(matched.name || rawName) : rawName,
+      qty,
+      price: unitPrice,
+      subtotal: qty * unitPrice,
+    };
+  });
+
+  const total = normalizedItems.reduce((sum, it) => sum + it.subtotal, 0);
+  const nowIso = new Date().toISOString();
+  const orderId = `MKT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const customerName = String(d.customerName ?? d.nama_pembeli ?? 'Pembeli KDKMP Mart').trim();
+  const customerPhone = String(d.customerPhone ?? d.no_hp ?? '').trim();
+  const customerAddress = String(d.customerAddress ?? d.alamat ?? '').trim();
+  const paymentMethod = String(d.paymentMethod ?? d.metode_bayar ?? 'COD').trim();
+  const notes = String(d.notes ?? d.catatan ?? '').trim();
+
+  const orderRow: Record<string, unknown> = {
+    order_id: orderId,
+    tanggal: nowIso,
+    nama_pembeli: customerName,
+    no_hp: customerPhone,
+    alamat: customerAddress,
+    metode_bayar: paymentMethod,
+    catatan: notes,
+    items_json: JSON.stringify(normalizedItems),
+    total,
+    status_order: 'BARU',
+    pos_ref_id: '',
+    processed_by: '',
+    processed_at: '',
+  };
+
+  liveStore.marketplaceOrders = [
+    orderRow,
+    ...(Array.isArray(liveStore.marketplaceOrders) ? liveStore.marketplaceOrders : []),
+  ].slice(0, 300);
+  saveLiveStore(liveStore);
+
+  broadcastSseEvent('marketplace-order', { order: orderRow });
+
+  // Non-blocking best-effort forward to shared Google Sheets Order_Marketplace
+  const central = getCentralGasConfig();
+  const hasGasForward = Boolean(central.url);
+  if (central.url) {
+    const gasTargetUrl = central.url;
+    void fetchAppsScriptSafe(gasTargetUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'createOrder',
+        tenantId: activeTenant || requestedTenant || '',
+        order_id: orderId,
+        customerName,
+        customerPhone,
+        customerAddress,
+        paymentMethod,
+        notes,
+        items: normalizedItems,
+        total,
+      }),
+    }).catch(() => {
+      // Non-fatal: order is already preserved in liveStore.marketplaceOrders
+    });
+  }
+
+  res.status(201).json({
+    ok: true,
+    order_id: orderId,
+    status_order: 'BARU',
+    total,
+    gasSynced: false,
+    gasQueued: hasGasForward,
+    time: nowIso,
+  });
 });
 
 // Real-time multi-user live state store & SSE streaming
@@ -2244,6 +2845,16 @@ interface LiveStoreData {
   initialized: boolean;
   sharedGasUrl: string;
   sharedGasEnvDisabled?: boolean;
+  martAppUrl?: string;
+  martProfile?: {
+    tenantId: string;
+    coopName: string;
+    coopTagline: string;
+    coopAddress: string;
+    themeColor: string;
+    accentColor: string;
+  };
+  marketplaceOrders?: Array<Record<string, unknown>>;
   waCcPlainTextV1?: boolean;
   cleanLaunchV1?: boolean;
   cleanLaunchV2?: boolean;
@@ -2299,6 +2910,8 @@ function loadLiveStore(): LiveStoreData {
     updatedAt: new Date().toISOString(),
     initialized: false,
     sharedGasUrl: DEFAULT_SHARED_GAS_URL,
+    martAppUrl: '',
+    marketplaceOrders: [],
     waCcPlainTextV1: true,
     cleanLaunchV1: true,
     cleanLaunchV2: true,
@@ -2330,6 +2943,21 @@ function loadLiveStore(): LiveStoreData {
       initialized: Boolean(parsed.initialized),
       sharedGasUrl: typeof parsed.sharedGasUrl === 'string' ? parsed.sharedGasUrl : '',
       sharedGasEnvDisabled: Boolean(parsed.sharedGasEnvDisabled),
+      martAppUrl: typeof parsed.martAppUrl === 'string' && isSafeExternalHttpUrl(parsed.martAppUrl) ? parsed.martAppUrl.trim() : '',
+      martProfile:
+        parsed.martProfile && typeof parsed.martProfile === 'object'
+          ? {
+              tenantId: String(parsed.martProfile.tenantId || 'demo'),
+              coopName: String(parsed.martProfile.coopName || 'KDKMP Digital'),
+              coopTagline: String(parsed.martProfile.coopTagline || ''),
+              coopAddress: String(parsed.martProfile.coopAddress || ''),
+              themeColor: String(parsed.martProfile.themeColor || '#1B5E20'),
+              accentColor: String(parsed.martProfile.accentColor || '#D4A017'),
+            }
+          : undefined,
+      marketplaceOrders: Array.isArray(parsed.marketplaceOrders)
+        ? parsed.marketplaceOrders.slice(0, 300)
+        : [],
       waCcPlainTextV1: true,
       cleanLaunchV1: true,
       cleanLaunchV2: true,
@@ -2452,7 +3080,7 @@ function loadLiveStore(): LiveStoreData {
       }
     }
     if (needsWaCcPlainMigration || needsCleanLaunchMigration) {
-      saveLiveStore(loaded);
+      saveLiveStoreImmediate(loaded);
     }
     return loaded;
   } catch {
@@ -2460,7 +3088,18 @@ function loadLiveStore(): LiveStoreData {
   }
 }
 
-function saveLiveStore(data: LiveStoreData): void {
+let liveStoreDirty = false;
+let liveStoreSaveTimer: NodeJS.Timeout | null = null;
+let liveStoreWriteQueue: Promise<void> = Promise.resolve();
+let liveStoreLatestRef: LiveStoreData | null = null;
+
+function saveLiveStoreImmediate(data: LiveStoreData): void {
+  liveStoreLatestRef = data;
+  liveStoreDirty = false;
+  if (liveStoreSaveTimer) {
+    clearTimeout(liveStoreSaveTimer);
+    liveStoreSaveTimer = null;
+  }
   try {
     ensureDataDir();
     const tmpFile = LIVE_STATE_FILE + '.tmp';
@@ -2469,6 +3108,33 @@ function saveLiveStore(data: LiveStoreData): void {
   } catch (err) {
     console.error('Failed to persist live-state.json:', err);
   }
+}
+
+function saveLiveStore(data: LiveStoreData, immediate = false): void {
+  liveStoreLatestRef = data;
+  if (immediate) {
+    saveLiveStoreImmediate(data);
+    return;
+  }
+  liveStoreDirty = true;
+  if (liveStoreSaveTimer) return;
+  liveStoreSaveTimer = setTimeout(() => {
+    liveStoreSaveTimer = null;
+    if (!liveStoreDirty || !liveStoreLatestRef) return;
+    liveStoreDirty = false;
+    const serialized = JSON.stringify(liveStoreLatestRef);
+    liveStoreWriteQueue = liveStoreWriteQueue
+      .then(async () => {
+        ensureDataDir();
+        const tmpFile = LIVE_STATE_FILE + '.async.tmp';
+        await fs.promises.writeFile(tmpFile, serialized, 'utf8');
+        await fs.promises.rename(tmpFile, LIVE_STATE_FILE);
+      })
+      .catch((err) => {
+        console.error('Failed to persist live-state.json asynchronously:', err);
+      });
+  }, 150);
+  liveStoreSaveTimer.unref?.();
 }
 
 const LIVE_SERVER_BOOT_ID = crypto.randomUUID();
@@ -2549,7 +3215,18 @@ function loadActiveSessionsStore(): ActiveSessionsStoreData {
   }
 }
 
-function saveActiveSessionsStore(data: ActiveSessionsStoreData): void {
+let activeSessionsDirty = false;
+let activeSessionsSaveTimer: NodeJS.Timeout | null = null;
+let activeSessionsWriteQueue: Promise<void> = Promise.resolve();
+let activeSessionsLatestRef: ActiveSessionsStoreData | null = null;
+
+function saveActiveSessionsStoreImmediate(data: ActiveSessionsStoreData): void {
+  activeSessionsLatestRef = data;
+  activeSessionsDirty = false;
+  if (activeSessionsSaveTimer) {
+    clearTimeout(activeSessionsSaveTimer);
+    activeSessionsSaveTimer = null;
+  }
   try {
     ensureDataDir();
     const tmpFile = ACTIVE_SESSIONS_FILE + '.tmp';
@@ -2558,6 +3235,29 @@ function saveActiveSessionsStore(data: ActiveSessionsStoreData): void {
   } catch (err) {
     console.error('Failed to persist active-sessions.json:', err);
   }
+}
+
+function saveActiveSessionsStore(data: ActiveSessionsStoreData, delayMs = 250): void {
+  activeSessionsLatestRef = data;
+  activeSessionsDirty = true;
+  if (activeSessionsSaveTimer) return;
+  activeSessionsSaveTimer = setTimeout(() => {
+    activeSessionsSaveTimer = null;
+    if (!activeSessionsDirty || !activeSessionsLatestRef) return;
+    activeSessionsDirty = false;
+    const serialized = JSON.stringify(activeSessionsLatestRef, null, 2);
+    activeSessionsWriteQueue = activeSessionsWriteQueue
+      .then(async () => {
+        ensureDataDir();
+        const tmpFile = ACTIVE_SESSIONS_FILE + '.async.tmp';
+        await fs.promises.writeFile(tmpFile, serialized, { mode: 0o600 });
+        await fs.promises.rename(tmpFile, ACTIVE_SESSIONS_FILE);
+      })
+      .catch((err) => {
+        console.error('Failed to persist active-sessions.json asynchronously:', err);
+      });
+  }, delayMs);
+  activeSessionsSaveTimer.unref?.();
 }
 
 const activeSessionsStore: ActiveSessionsStoreData = loadActiveSessionsStore();
@@ -2680,21 +3380,85 @@ function getOnlineUsersList() {
 
 function sendSseEvent(res: Response, eventName: string, payload: unknown): void {
   try {
-    res.write(`event: ${eventName}\n`);
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
   } catch {
     // ignore broken socket
   }
 }
 
+// Single-serialization O(1) JSON broadcast with backpressure zombie pruning
 function broadcastSseEvent(eventName: string, payload: unknown): void {
+  if (liveClients.size === 0) return;
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const [cid, client] of liveClients.entries()) {
-    if (client.res.writableEnded || client.res.destroyed) {
+    if (
+      client.res.writableEnded ||
+      client.res.destroyed ||
+      client.res.writableLength > 2_000_000
+    ) {
       liveClients.delete(cid);
+      try {
+        if (!client.res.destroyed) client.res.destroy();
+      } catch {
+        // ignore
+      }
       continue;
     }
-    sendSseEvent(client.res, eventName, payload);
+    try {
+      client.res.write(frame);
+    } catch {
+      liveClients.delete(cid);
+    }
   }
+}
+
+let presenceBroadcastTimer: NodeJS.Timeout | null = null;
+let includeSessionsInPresence = false;
+let livePresenceSeq = 0;
+
+function schedulePresenceBroadcast(includeSessions = false): void {
+  livePresenceSeq += 1;
+  if (includeSessions) includeSessionsInPresence = true;
+  if (presenceBroadcastTimer) return;
+  presenceBroadcastTimer = setTimeout(() => {
+    presenceBroadcastTimer = null;
+    const withSessions = includeSessionsInPresence;
+    includeSessionsInPresence = false;
+    broadcastSseEvent('presence', {
+      onlineUsers: getOnlineUsersList(),
+      ...(withSessions ? { activeSessions: getPublicActiveSessionsList() } : {}),
+    });
+  }, 300);
+  presenceBroadcastTimer.unref?.();
+}
+
+function fastRecordEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    const va = a[k];
+    const vb = b[k];
+    if (va === vb) continue;
+    if (
+      va === null ||
+      vb === null ||
+      typeof va !== 'object' ||
+      typeof vb !== 'object'
+    ) {
+      return false;
+    }
+    if (Array.isArray(va) && Array.isArray(vb)) {
+      if (va.length !== vb.length) return false;
+      if (JSON.stringify(va) !== JSON.stringify(vb)) return false;
+      continue;
+    }
+    if (JSON.stringify(va) !== JSON.stringify(vb)) return false;
+  }
+  return true;
 }
 
 const PHOTO_KEYS = [
@@ -2790,7 +3554,7 @@ function mergeArrayById(
     if (!existingKeys.has(id)) {
       newlyAdded.push(nextItem);
       changedItems.push(nextItem);
-    } else if (prev && JSON.stringify(prev) !== JSON.stringify(nextItem)) {
+    } else if (prev && !fastRecordEqual(prev, nextItem)) {
       changedItems.push(nextItem);
     }
   }
@@ -2918,10 +3682,36 @@ function sanitizeStateForViewer(state: LiveAppSnapshot, isAdmin: boolean): LiveA
   };
 }
 
+let publicLiveStateCache: {
+  presenceSeq: number;
+  hasServerGasToken: boolean;
+  sharedGasUrl: string;
+  sharedGasSource: string;
+  martAppUrl: string;
+  cache: VersionedJsonCache;
+} | null = null;
+
 app.get('/api/live/state', (req: Request, res: Response) => {
   const central = getCentralGasConfig();
   const isAdminSession = Boolean(getValidSession(req));
-  res.json({
+  const hasToken = Boolean((process.env.GAS_SYNC_TOKEN || '').trim());
+  const martUrl = liveStore.martAppUrl || '';
+
+  if (
+    !isAdminSession &&
+    publicLiveStateCache &&
+    publicLiveStateCache.cache.version === liveStore.version &&
+    publicLiveStateCache.presenceSeq === livePresenceSeq &&
+    publicLiveStateCache.sharedGasUrl === central.url &&
+    publicLiveStateCache.sharedGasSource === central.source &&
+    publicLiveStateCache.hasServerGasToken === hasToken &&
+    publicLiveStateCache.martAppUrl === martUrl
+  ) {
+    sendCachedJsonResponse(req, res, publicLiveStateCache.cache);
+    return;
+  }
+
+  const payload = {
     ok: true,
     serverBootId: LIVE_SERVER_BOOT_ID,
     version: liveStore.version,
@@ -2929,7 +3719,8 @@ app.get('/api/live/state', (req: Request, res: Response) => {
     initialized: liveStore.initialized,
     sharedGasUrl: central.url,
     sharedGasSource: central.source,
-    hasServerGasToken: Boolean((process.env.GAS_SYNC_TOKEN || '').trim()),
+    hasServerGasToken: hasToken,
+    martAppUrl: martUrl,
     deletedSarprasIds: liveStore.deletedSarprasIds,
     deletedVehicleIds: liveStore.deletedVehicleIds,
     deletedEmployeeIds: liveStore.deletedEmployeeIds,
@@ -2938,10 +3729,39 @@ app.get('/api/live/state', (req: Request, res: Response) => {
     state: sanitizeStateForViewer(liveStore.state, isAdminSession),
     onlineUsers: getOnlineUsersList(),
     activeSessions: getPublicActiveSessionsList(),
-  });
+  };
+
+  if (!isAdminSession) {
+    const built = buildVersionedJsonCache(liveStore.version, payload);
+    publicLiveStateCache = {
+      presenceSeq: livePresenceSeq,
+      hasServerGasToken: hasToken,
+      sharedGasUrl: central.url,
+      sharedGasSource: central.source,
+      martAppUrl: martUrl,
+      cache: built,
+    };
+    sendCachedJsonResponse(req, res, built);
+    return;
+  }
+  sendCompressedJson(req, res, payload);
 });
 
+const MAX_SSE_CLIENTS = 1500;
+
 app.get('/api/live/stream', (req: Request, res: Response) => {
+  if (liveClients.size >= MAX_SSE_CLIENTS) {
+    for (const [cid, c] of liveClients.entries()) {
+      if (c.res.writableEnded || c.res.destroyed || c.res.writableLength > 500_000) {
+        liveClients.delete(cid);
+      }
+    }
+    if (liveClients.size >= MAX_SSE_CLIENTS) {
+      res.status(503).json({ ok: false, error: 'Kapasitas koneksi real-time penuh, coba sesaat lagi.' });
+      return;
+    }
+  }
+
   const clientId =
     typeof req.query.clientId === 'string' && req.query.clientId.trim()
       ? req.query.clientId.trim().slice(0, 100)
@@ -2958,6 +3778,15 @@ app.get('/api/live/stream', (req: Request, res: Response) => {
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') {
     res.flushHeaders();
+  }
+
+  const prevClient = liveClients.get(clientId);
+  if (prevClient && prevClient.res !== res && !prevClient.res.destroyed) {
+    try {
+      prevClient.res.end();
+    } catch {
+      // ignore
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -2980,6 +3809,7 @@ app.get('/api/live/stream', (req: Request, res: Response) => {
     sharedGasUrl: central.url,
     sharedGasSource: central.source,
     hasServerGasToken: Boolean((process.env.GAS_SYNC_TOKEN || '').trim()),
+    martAppUrl: liveStore.martAppUrl || '',
     deletedSarprasIds: liveStore.deletedSarprasIds,
     deletedVehicleIds: liveStore.deletedVehicleIds,
     deletedEmployeeIds: liveStore.deletedEmployeeIds,
@@ -2990,10 +3820,10 @@ app.get('/api/live/stream', (req: Request, res: Response) => {
     activeSessions: getPublicActiveSessionsList(),
   });
 
-  broadcastSseEvent('presence', { onlineUsers: getOnlineUsersList() });
+  schedulePresenceBroadcast(false);
 
   const heartbeat = setInterval(() => {
-    if (res.writableEnded || res.destroyed) {
+    if (res.writableEnded || res.destroyed || res.writableLength > 2_000_000) {
       clearInterval(heartbeat);
       liveClients.delete(clientId);
       return;
@@ -3001,14 +3831,15 @@ app.get('/api/live/stream', (req: Request, res: Response) => {
     const existing = liveClients.get(clientId);
     if (existing) existing.lastSeenAt = new Date().toISOString();
     res.write(': ping\n\n');
-  }, 15000);
+  }, 20000);
+  heartbeat.unref?.();
 
   req.on('close', () => {
     clearInterval(heartbeat);
     const current = liveClients.get(clientId);
     if (current && current.res === res) {
       liveClients.delete(clientId);
-      broadcastSseEvent('presence', { onlineUsers: getOnlineUsersList() });
+      schedulePresenceBroadcast(false);
     }
   });
 });
@@ -3186,23 +4017,29 @@ app.post('/api/live/presence', (req: Request, res: Response) => {
   }
   const existing = liveClients.get(clientId);
   if (existing) {
-    existing.userName =
+    const nextUserName =
       typeof req.body?.userName === 'string' && req.body.userName.trim()
         ? req.body.userName.trim().slice(0, 80)
         : 'Portal Login';
-    existing.position =
+    const nextPosition =
       typeof req.body?.position === 'string' && req.body.position.trim()
         ? req.body.position.trim().slice(0, 80)
         : '-';
-    existing.shift =
+    const nextShift =
       typeof req.body?.shift === 'string' && req.body.shift.trim()
         ? req.body.shift.trim().slice(0, 60)
         : '-';
+    const identityChanged =
+      existing.userName !== nextUserName ||
+      existing.position !== nextPosition ||
+      existing.shift !== nextShift;
+    existing.userName = nextUserName;
+    existing.position = nextPosition;
+    existing.shift = nextShift;
     existing.lastSeenAt = new Date().toISOString();
-    broadcastSseEvent('presence', {
-      onlineUsers: getOnlineUsersList(),
-      activeSessions: getPublicActiveSessionsList(),
-    });
+    if (identityChanged) {
+      schedulePresenceBroadcast(true);
+    }
   }
   res.json({
     ok: true,
@@ -3286,6 +4123,12 @@ app.post('/api/session/claim', (req: Request, res: Response) => {
         });
         return;
       }
+      const metadataChanged =
+        existing.userName !== name ||
+        existing.position !== position ||
+        existing.shift !== shift ||
+        existing.loginId !== loginId ||
+        existing.deviceId !== deviceId;
       existing.userName = name;
       existing.position = position;
       existing.shift = shift;
@@ -3296,15 +4139,26 @@ app.post('/api/session/claim', (req: Request, res: Response) => {
       if (!verifyOnly && !sameToken) {
         existing.sessionToken = crypto.randomBytes(24).toString('hex');
       }
-      saveActiveSessionsStore(activeSessionsStore);
-      const list = getPublicActiveSessionsList();
-      broadcastSseEvent('sessions', { activeSessions: list });
-      res.json({
-        ok: true,
-        sessionToken: existing.sessionToken,
-        session: toPublicAccountSession(existing),
-        activeSessions: list,
-      });
+      // Fast-path: idle verifyOnly heartbeats update memory and coalesced disk save without storming SSE broadcasts
+      if (!verifyOnly || metadataChanged) {
+        livePresenceSeq += 1;
+        saveActiveSessionsStore(activeSessionsStore);
+        const list = getPublicActiveSessionsList();
+        broadcastSseEvent('sessions', { activeSessions: list });
+        res.json({
+          ok: true,
+          sessionToken: existing.sessionToken,
+          session: toPublicAccountSession(existing),
+          activeSessions: list,
+        });
+      } else {
+        saveActiveSessionsStore(activeSessionsStore, 10000);
+        res.json({
+          ok: true,
+          sessionToken: existing.sessionToken,
+          session: toPublicAccountSession(existing),
+        });
+      }
       return;
     }
 
@@ -4012,26 +4866,32 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   for (const p of liveStore.state.products) {
     if (p.id) prodMap.set(String(p.id), { ...p });
   }
+  const touchedProductIds = new Set<string>();
   for (const p of inc.products || []) {
     if (!p || !p.id) continue;
     const pid = String(p.id);
     if (!prodMap.has(pid)) {
       prodMap.set(pid, { ...p });
+      touchedProductIds.add(pid);
     }
   }
   for (const trx of trxMerge.newlyAdded) {
     const items = Array.isArray(trx.items) ? (trx.items as Array<Record<string, unknown>>) : [];
     for (const it of items) {
-      const p = prodMap.get(String(it.id || ''));
+      const pid = String(it.id || '');
+      const p = prodMap.get(pid);
       if (p) {
         p.stock = Math.max(0, (Number(p.stock) || 0) - Math.max(0, Number(it.qty) || 0));
+        touchedProductIds.add(pid);
       }
     }
   }
   for (const sub of subMerge.newlyAdded) {
-    const p = prodMap.get(String(sub.itemId || ''));
+    const pid = String(sub.itemId || '');
+    const p = prodMap.get(pid);
     if (p) {
       p.stock = Math.max(0, (Number(p.stock) || 0) - Math.max(0, Number(sub.qty) || 0));
+      touchedProductIds.add(pid);
     }
   }
   for (const stk of stkMerge.newlyAdded) {
@@ -4048,6 +4908,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       p.stock = Math.max(0, (Number(p.stock) || 0) + delta);
     }
     if (stk.batch) p.batch = String(stk.batch);
+    touchedProductIds.add(pid);
   }
   if (flags?.changedProductIds?.length) {
     const changedSet = new Set(flags.changedProductIds);
@@ -4089,6 +4950,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
           }
         }
         prodMap.set(pid, nextProd);
+        touchedProductIds.add(pid);
       }
     }
   }
@@ -4136,11 +4998,13 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
     if (m.id) memberMap.set(String(m.id), m);
   }
   const changedMemberSet = new Set(flags?.changedMemberIds || []);
+  const changedMembers: Record<string, unknown>[] = [];
   for (const m of inc.members || []) {
     const mid = String(m.id || '');
     if (!mid) continue;
     if (!memberMap.has(mid) || changedMemberSet.has(mid)) {
       memberMap.set(mid, m);
+      changedMembers.push(m);
     }
   }
   liveStore.state.members = Array.from(memberMap.values());
@@ -4150,22 +5014,26 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   for (const l of liveStore.state.loans) {
     if (l.id) loanMap.set(String(l.id), l);
   }
+  const changedLoans: Record<string, unknown>[] = [];
   for (const l of inc.loans || []) {
     const lid = String(l.id || '');
     if (!lid) continue;
     const prev = loanMap.get(lid);
     if (!prev) {
       loanMap.set(lid, l);
+      changedLoans.push(l);
     } else {
       const paid = Math.max(Number(prev.paidAmount) || 0, Number(l.paidAmount) || 0);
       const isLunas = prev.status === 'Lunas' || l.status === 'Lunas' || paid >= (Number(l.amount) || 0);
-      loanMap.set(lid, {
+      const mergedLoan = {
         ...prev,
         ...l,
         paidAmount: paid,
         status: isLunas ? 'Lunas' : 'Aktif',
         syncStatus: prev.syncStatus === 'synced' || l.syncStatus === 'synced' ? 'synced' : 'pending',
-      });
+      };
+      loanMap.set(lid, mergedLoan);
+      changedLoans.push(mergedLoan);
     }
   }
   liveStore.state.loans = Array.from(loanMap.values());
@@ -4241,12 +5109,18 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   liveStore.updatedAt = new Date().toISOString();
   saveLiveStore(liveStore);
 
+  const changedProducts = Array.from(touchedProductIds)
+    .map((pid) => prodMap.get(pid))
+    .filter((p): p is Record<string, unknown> => Boolean(p));
+
   const delta: Partial<LiveAppSnapshot> = {
-    cashBooks: liveStore.state.cashBooks,
-    products: liveStore.state.products,
-    activeShift: liveStore.state.activeShift,
-    shiftSettings: liveStore.state.shiftSettings,
-    ...(flags?.changedMemberIds?.length ? { members: liveStore.state.members } : {}),
+    ...(cshMerge.newlyAdded.length || action === 'cloud-pull' || inc.cashBooks
+      ? { cashBooks: liveStore.state.cashBooks }
+      : {}),
+    ...(changedProducts.length ? { products: changedProducts } : {}),
+    ...(flags?.clearActiveShift || inc.activeShift ? { activeShift: liveStore.state.activeShift } : {}),
+    ...(action === 'settings' ? { shiftSettings: liveStore.state.shiftSettings } : {}),
+    ...(changedMembers.length ? { members: changedMembers } : {}),
     ...(empMerge.changedItems.length
       ? {
           employees: empMerge.changedItems.map((emp) => {
@@ -4258,7 +5132,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
           }),
         }
       : {}),
-    ...(inc.loans?.length ? { loans: liveStore.state.loans } : {}),
+    ...(changedLoans.length ? { loans: changedLoans } : {}),
     ...(trxMerge.changedItems.length ? { transactions: trxMerge.changedItems } : {}),
     ...(subMerge.changedItems.length ? { subsidyRecords: subMerge.changedItems } : {}),
     ...(attMerge.changedItems.length ? { attendance: attMerge.changedItems } : {}),
@@ -4972,10 +5846,53 @@ export function injectQuery(url, queryToInject) {
 export class ErrorOverlay extends HTMLElement {}
 `.trim();
 
+    const selfUnregisterSw = `
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+    try {
+      await self.registration.unregister();
+    } catch {}
+    try {
+      const clientsList = await self.clients.matchAll({ type: 'window' });
+      for (const client of clientsList) {
+        client.navigate(client.url);
+      }
+    } catch {}
+  })());
+});
+`.trim();
+
+    app.get(['/dev-sw.js', '/sw.js'], (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.send(selfUnregisterSw);
+    });
+
     app.get('/@vite/client', (_req: Request, res: Response) => {
       res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.send(noWsViteClient);
+    });
+
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (
+        req.method === 'GET' &&
+        !req.path.startsWith('/api/') &&
+        !req.path.startsWith('/@') &&
+        !req.path.startsWith('/src/') &&
+        !req.path.startsWith('/node_modules/') &&
+        !req.path.includes('.')
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
     });
 
     const { createServer } = await import('vite');
@@ -4990,11 +5907,140 @@ export class ErrorOverlay extends HTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
-    app.use(express.static(distDir));
-    app.use((_req: Request, res: Response) => {
+    const distGzipCache = new Map<string, { mtimeMs: number; gz: Buffer; contentType: string; cacheControl: string }>();
+    const isNoStoreAsset = (relPath: string): boolean => {
+      const base = path.basename(relPath).toLowerCase();
+      return (
+        base === 'index.html' ||
+        base === 'sw.js' ||
+        base === 'manifest.webmanifest' ||
+        /^workbox-[^/]+\.js$/i.test(base)
+      );
+    };
+
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      const reqPath = req.path === '/' ? '/index.html' : req.path;
+      const ext = path.extname(reqPath).toLowerCase();
+      if (ext !== '.js' && ext !== '.mjs' && ext !== '.css' && ext !== '.html') {
+        next();
+        return;
+      }
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (!/\bgzip\b/i.test(acceptEnc)) {
+        next();
+        return;
+      }
+      const rel = reqPath.replace(/^\/+/, '');
+      const fullPath = path.resolve(distDir, rel);
+      if (fullPath !== distDir && !fullPath.startsWith(distDir + path.sep)) {
+        next();
+        return;
+      }
+      try {
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile()) {
+          next();
+          return;
+        }
+        let cached = distGzipCache.get(fullPath);
+        if (!cached || cached.mtimeMs !== stat.mtimeMs) {
+          const raw = fs.readFileSync(fullPath);
+          const contentType =
+            ext === '.css'
+              ? 'text/css; charset=utf-8'
+              : ext === '.html'
+                ? 'text/html; charset=utf-8'
+                : 'application/javascript; charset=utf-8';
+          const cacheControl = isNoStoreAsset(reqPath)
+            ? 'no-store, no-cache, must-revalidate'
+            : reqPath.startsWith('/assets/')
+              ? 'public, max-age=31536000, immutable'
+              : 'public, max-age=3600';
+          cached = {
+            mtimeMs: stat.mtimeMs,
+            gz: zlib.gzipSync(raw, { level: 6 }),
+            contentType,
+            cacheControl,
+          };
+          distGzipCache.set(fullPath, cached);
+        }
+        res.setHeader('Content-Type', cached.contentType);
+        res.setHeader('Cache-Control', cached.cacheControl);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        if (req.method === 'HEAD') {
+          res.status(200).end();
+          return;
+        }
+        res.status(200).send(cached.gz);
+        return;
+      } catch {
+        next();
+      }
+    });
+
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (isNoStoreAsset(filePath)) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
+
+    app.use((req: Request, res: Response) => {
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|json)$/i.test(req.path)
+      ) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }
+
+  // Periodic maintenance: sweep expired rate-limit buckets & dead SSE sockets
+  setInterval(() => {
+    const now = Date.now();
+    sweepExpiredRateLimits(loginAttempts, now);
+    sweepExpiredRateLimits(ocrAttempts, now);
+    sweepExpiredRateLimits(publicOrderAttempts, now);
+    sweepExpiredRateLimits(faceVerifyAttempts, now);
+    sweepExpiredRateLimits(unlockRequestRateLimitMap, now);
+    sweepExpiredRateLimits(telegramSendAttempts, now);
+    sweepExpiredRateLimits(reportAiAttempts, now);
+    for (const [cid, c] of liveClients.entries()) {
+      if (c.res.writableEnded || c.res.destroyed) {
+        liveClients.delete(cid);
+      }
+    }
+  }, 5 * 60 * 1000).unref?.();
+
+  const flushStoresOnShutdown = () => {
+    if (liveStoreDirty && liveStoreLatestRef) {
+      saveLiveStoreImmediate(liveStoreLatestRef);
+    }
+    if (activeSessionsDirty && activeSessionsLatestRef) {
+      saveActiveSessionsStoreImmediate(activeSessionsLatestRef);
+    }
+  };
+  process.once('SIGTERM', () => {
+    flushStoresOnShutdown();
+    process.exit(0);
+  });
+  process.once('SIGINT', () => {
+    flushStoresOnShutdown();
+    process.exit(0);
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`KDKMP server running on http://0.0.0.0:${PORT}`);

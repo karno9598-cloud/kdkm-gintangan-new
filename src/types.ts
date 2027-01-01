@@ -35,6 +35,9 @@ export interface Product {
   unit: string;
   batch: string;
   expDate: string;
+  publishToMart?: boolean;
+  martDescription?: string;
+  martPhotoUrl?: string;
   syncStatus?: SyncStatus;
 }
 

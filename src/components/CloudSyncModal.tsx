@@ -8,14 +8,18 @@ import {
   CloudUpload,
   Copy,
   Download,
+  ExternalLink,
   FolderPlus,
   ImagePlus,
   KeyRound,
+  Link2,
   Lock,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
+  Store,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -28,6 +32,7 @@ import {
   deriveTenantIdFromInput,
   exportTenantProfileJson,
   importTenantProfileJson,
+  isSafeHttpUrl,
   isSafeLogoUrl,
   isValidGasWebAppUrl,
   isValidHexColor,
@@ -35,7 +40,8 @@ import {
   sanitizeTenantId,
   type TenantConfig,
 } from '../config/tenant';
-import { copyToClipboard, formatDateTimeID } from '../lib/format';
+import { copyToClipboard, formatDateTimeID, triggerDownloadBlob } from '../lib/format';
+import { testPublicCatalogEndpoint } from '../lib/gasSync';
 import type { GasConfig } from '../types';
 
 interface CloudSyncModalProps {
@@ -49,12 +55,20 @@ interface CloudSyncModalProps {
   syncing: boolean;
   pulling: boolean;
   tenantMismatchError?: string | null;
+  productCount?: number;
+  publishedProductCount?: number;
+  martOrderCount?: number;
+  publishingCatalog?: boolean;
   onClose: () => void;
   onSaveUrl: (url: string) => Promise<void> | void;
   onSyncNow: (url: string, syncToken: string) => Promise<void>;
   onPullLive: (url: string, syncToken: string) => Promise<void>;
   onActivateTenant: (nextTenant: TenantConfig) => Promise<void> | void;
   onResetToDemo: () => Promise<void> | void;
+  onSaveMartLink?: (martAppUrl: string) => Promise<void> | void;
+  onPublishCatalog?: () => Promise<void> | void;
+  onRefreshMarketplaceOrders?: () => Promise<void> | void;
+  onOpenMarketplaceOrders?: () => void;
   onClearTenantMismatch?: () => void;
   onOpenLegacyImport?: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -100,17 +114,25 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   syncing,
   pulling,
   tenantMismatchError,
+  productCount = 0,
+  publishedProductCount = 0,
+  martOrderCount = 0,
+  publishingCatalog = false,
   onClose,
   onSaveUrl,
   onSyncNow,
   onPullLive,
   onActivateTenant,
   onResetToDemo,
+  onSaveMartLink,
+  onPublishCatalog,
+  onRefreshMarketplaceOrders,
+  onOpenMarketplaceOrders,
   onClearTenantMismatch,
   onOpenLegacyImport,
   onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<'sync' | 'activation'>('sync');
+  const [activeTab, setActiveTab] = useState<'sync' | 'activation' | 'mart'>('sync');
   const [url, setUrl] = useState(config.url || tenant.gasWebAppUrl || '');
   const [syncToken, setSyncToken] = useState(tenant.apiToken || '');
   const [showCode, setShowCode] = useState(false);
@@ -127,6 +149,10 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const [accentColor, setAccentColor] = useState(tenant.accentColor || DEFAULT_ACCENT_COLOR);
   const [gasUrlDraft, setGasUrlDraft] = useState(tenant.gasWebAppUrl || config.url || '');
   const [apiTokenDraft, setApiTokenDraft] = useState(tenant.apiToken || '');
+  const [martUrlDraft, setMartUrlDraft] = useState(tenant.martAppUrl || '');
+  const [savingMartLink, setSavingMartLink] = useState(false);
+  const [testingCatalog, setTestingCatalog] = useState(false);
+  const [catalogTestSummary, setCatalogTestSummary] = useState<string | null>(null);
   const [testingPing, setTestingPing] = useState(false);
   const [initLoading, setInitLoading] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -151,12 +177,29 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     setAccentColor(tenant.accentColor || DEFAULT_ACCENT_COLOR);
     setGasUrlDraft(tenant.gasWebAppUrl || config.url || '');
     setApiTokenDraft(tenant.apiToken || '');
+    setMartUrlDraft(tenant.martAppUrl || '');
     setConfirmReset(false);
     setLocalMismatch(null);
+    setCatalogTestSummary(null);
   }, [open, config.url, tenant]);
 
   const effectiveMismatch = tenantMismatchError || localMismatch;
   const isConnected = Boolean((config.url || tenant.gasWebAppUrl).trim());
+  const activeGasUrl = (config.url || tenant.gasWebAppUrl || gasUrlDraft).trim();
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const safeMartUrl = isSafeHttpUrl(martUrlDraft) ? martUrlDraft.trim() : '';
+  const autoConnectMartUrl = (() => {
+    if (!safeMartUrl) return '';
+    try {
+      const u = new URL(safeMartUrl);
+      if (originUrl) u.searchParams.set('bridge', originUrl);
+      if (tenant.tenantId) u.searchParams.set('tenant', tenant.tenantId);
+      if (activeGasUrl) u.searchParams.set('gas', activeGasUrl);
+      return u.toString();
+    } catch {
+      return safeMartUrl;
+    }
+  })();
 
   const handleSave = async () => {
     if (!isAdmin) return;
@@ -186,10 +229,21 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
   const handleCopyCode = async () => {
     const ok = await copyToClipboard(masterCodeGs);
-    onNotify(
-      ok ? 'Kode gatekeeper apps-script/Code.gs berhasil disalin.' : 'Gagal menyalin kode Code.gs.',
-      ok ? 'success' : 'error'
-    );
+    if (ok) {
+      onNotify('Kode gatekeeper apps-script/Code.gs berhasil disalin.', 'success');
+    } else {
+      setShowCode(true);
+      onNotify(
+        'Salin otomatis diblokir browser — kode Code.gs sudah dibuka di bawah untuk disalin manual atau diunduh.',
+        'warning'
+      );
+    }
+  };
+
+  const handleDownloadCode = () => {
+    const blob = new Blob([masterCodeGs], { type: 'text/plain;charset=utf-8' });
+    triggerDownloadBlob(blob, 'Code.gs');
+    onNotify('File Code.gs berhasil diunduh.', 'success');
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -510,39 +564,160 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     onNotify('Aplikasi berhasil direset ke mode Demo netral ("KDKMP Digital").', 'info');
   };
 
+  const handleSaveMartLinkClick = async () => {
+    if (!isAdmin) return;
+    const trimmed = martUrlDraft.trim();
+    if (trimmed && !isSafeHttpUrl(trimmed)) {
+      onNotify('URL aplikasi KDKMP Mart wajib diawali https:// atau http://', 'error');
+      return;
+    }
+    setSavingMartLink(true);
+    try {
+      await onSaveMartLink?.(trimmed);
+    } finally {
+      setSavingMartLink(false);
+    }
+  };
+
+  const handleTestCatalog = async () => {
+    if (!activeGasUrl) {
+      onNotify('Isi URL Web App Google Apps Script terlebih dahulu untuk menguji endpoint getCatalog.', 'warning');
+      return;
+    }
+    setTestingCatalog(true);
+    setCatalogTestSummary(null);
+    try {
+      const res = await testPublicCatalogEndpoint({
+        url: activeGasUrl,
+        tenantId: tenant.tenantId,
+      });
+      if (!res.ok) {
+        onNotify(res.error || 'Tes endpoint getCatalog gagal.', 'error');
+        return;
+      }
+      const msg = `Endpoint getCatalog aktif (${res.itemCount} produk tayang${
+        res.cached ? ' · CacheService 10 menit aktif' : ''
+      }${res.tenantId ? ` · Tenant: ${res.tenantId}` : ''})`;
+      setCatalogTestSummary(msg);
+      onNotify(msg, 'success');
+    } finally {
+      setTestingCatalog(false);
+    }
+  };
+
+  const buildSafeMartConfigPacket = () => ({
+    bridgeVersion: '1.0',
+    tenantId: tenant.tenantId,
+    coopName: tenant.coopName,
+    coopTagline: tenant.coopTagline,
+    coopAddress: tenant.coopAddress,
+    themeColor: tenant.themeColor,
+    accentColor: tenant.accentColor,
+    gasWebAppUrl: activeGasUrl || '',
+    bridgeBaseUrl: originUrl,
+    endpoints: {
+      bridgeInfo: originUrl ? `${originUrl}/api/public/info` : '/api/public/info',
+      bridgeCatalog: originUrl ? `${originUrl}/api/public/catalog` : '/api/public/catalog',
+      bridgeCreateOrder: originUrl ? `${originUrl}/api/public/order` : '/api/public/order',
+      gasPing: activeGasUrl ? `${activeGasUrl}?action=ping` : '',
+      gasGetCatalog: activeGasUrl ? `${activeGasUrl}?action=getCatalog` : '',
+      gasCreateOrder: activeGasUrl || '',
+    },
+  });
+
+  const handleCopyMartJson = async () => {
+    const packet = JSON.stringify(buildSafeMartConfigPacket(), null, 2);
+    const ok = await copyToClipboard(packet);
+    onNotify(
+      ok
+        ? 'Paket konfigurasi JSON KDKMP Mart (aman tanpa token admin) berhasil disalin.'
+        : 'Gagal menyalin konfigurasi JSON.',
+      ok ? 'success' : 'error'
+    );
+  };
+
+  const handleCopyMartPrompt = async () => {
+    const cfg = buildSafeMartConfigPacket();
+    const promptText = [
+      `Hubungkan aplikasi KDKMP Mart ini ke aplikasi Internal KDKMP ("${cfg.coopName}", tenantId: "${cfg.tenantId}"):`,
+      '',
+      '1. Mode Direct Bridge (Server Internal KDKMP):',
+      `   - Info Toko: GET ${cfg.endpoints.bridgeInfo}`,
+      `   - Katalog Publik: GET ${cfg.endpoints.bridgeCatalog}`,
+      `   - Kirim Pesanan Checkout: POST ${cfg.endpoints.bridgeCreateOrder} (body JSON: { tenantId: "${cfg.tenantId}", customerName, customerPhone, customerAddress, paymentMethod, notes, items: [{ productId, sku, name, qty, price }] })`,
+      '',
+      cfg.gasWebAppUrl
+        ? [
+            '2. Mode Google Sheets Gatekeeper (Code.gs v10.0 — 1 Spreadsheet untuk Internal + Mart):',
+            `   - GAS Web App URL: ${cfg.gasWebAppUrl}`,
+            `   - Ping & Profil: GET ${cfg.endpoints.gasPing}`,
+            `   - Katalog Publik (cache 10 menit, filter status_tampil !== 'ARSIP'): GET ${cfg.endpoints.gasGetCatalog}`,
+            `   - Kirim Order ke tab Order_Marketplace: POST ${cfg.gasWebAppUrl} dengan body JSON { action: "createOrder", tenantId: "${cfg.tenantId}", customerName, customerPhone, customerAddress, paymentMethod, notes, items } (tanpa API_TOKEN admin).`,
+          ].join('\n')
+        : '2. Gunakan juga dukungan opsional Google Apps Script URL (?action=getCatalog & POST action=createOrder) jika diisi di pengaturan KDKMP Mart.',
+      '',
+      '3. Terima query param auto-connect ?bridge=...&tenant=...&gas=... saat aplikasi KDKMP Mart dibuka dan simpan ke konfigurasi lokal KDKMP Mart.',
+      '4. Tampilkan nama koperasi, warna tema (' +
+        cfg.themeColor +
+        ' / ' +
+        cfg.accentColor +
+        '), daftar produk beserta stok live, dan halaman checkout yang mengembalikan nomor order_id.',
+    ].join('\n');
+
+    const ok = await copyToClipboard(promptText);
+    onNotify(
+      ok
+        ? 'Prompt integrasi siap-tempel untuk aplikasi KDKMP Mart berhasil disalin.'
+        : 'Gagal menyalin prompt integrasi.',
+      ok ? 'success' : 'error'
+    );
+  };
+
   return (
     <Modal
       open={open}
-      title="Sinkronisasi Cloud & Aktivasi Koperasi"
+      title="Sinkronisasi Cloud & Integrasi KDKMP Mart"
       onClose={onClose}
       maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
         {/* Sub-tab header */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+        <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => setActiveTab('sync')}
-            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
               activeTab === 'sync'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <CloudUpload className="w-3.5 h-3.5" />
-            Sinkronisasi
+            <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Sinkronisasi</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('mart')}
+            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+              activeTab === 'mart'
+                ? 'bg-white text-emerald-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Store className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">KDKMP Mart</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('activation')}
-            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
               activeTab === 'activation'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5" />
-            Aktivasi &amp; Lisensi Koperasi
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Aktivasi Tenant</span>
           </button>
         </div>
 
@@ -729,6 +904,59 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Akses Cepat Code.gs */}
+                <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-700">
+                      Script Backend Google Apps Script (Code.gs v10.0)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCode()}
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Salin Code.gs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadCode}
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Unduh Code.gs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCode((v) => !v)}
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {showCode ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {showCode ? 'Tutup Kode' : 'Lihat Code.gs'}
+                      </button>
+                      <a
+                        href="/code.gs"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Buka Raw
+                      </a>
+                    </div>
+                  </div>
+                  {showCode && (
+                    <textarea
+                      readOnly
+                      rows={12}
+                      value={masterCodeGs}
+                      onFocus={(e) => e.target.select()}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-900 p-3 font-mono text-[10px] leading-relaxed text-emerald-300"
+                    />
+                  )}
+                </div>
               </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-600">
@@ -738,6 +966,172 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                 </span>
               </div>
             )}
+          </div>
+        ) : activeTab === 'mart' ? (
+          <div className="space-y-4">
+            {/* Status Integrasi KDKMP Mart */}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <Store className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-emerald-950">
+                      Integrasi 2 Aplikasi: Internal KDKMP ⇄ KDKMP Mart
+                    </p>
+                    <p className="text-emerald-900 leading-relaxed mt-0.5">
+                      Etalase publik <strong>KDKMP Mart</strong> terhubung otomatis melalui <strong>Server Bridge</strong> aplikasi ini sekaligus berbagi Google Sheets (tab <span className="font-mono">Katalog_Publik</span> &amp; <span className="font-mono">Order_Marketplace</span>) melalui gatekeeper <span className="font-mono">Code.gs</span>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="rounded-lg border border-emerald-200/80 bg-white px-2.5 py-2">
+                  <span className="text-[10px] text-slate-500 block">Produk Tayang</span>
+                  <strong className="text-xs font-extrabold text-slate-900 tabular-nums">
+                    {publishedProductCount} / {productCount} SKU
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-emerald-200/80 bg-white px-2.5 py-2">
+                  <span className="text-[10px] text-slate-500 block">Pesanan Masuk</span>
+                  <strong className="text-xs font-extrabold text-slate-900 tabular-nums">
+                    {martOrderCount} order
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-emerald-200/80 bg-white px-2.5 py-2">
+                  <span className="text-[10px] text-slate-500 block">Mode Koneksi</span>
+                  <strong className="text-xs font-extrabold text-emerald-800">
+                    {isConnected ? 'Bridge + Sheets' : 'Server Bridge'}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Tautan URL Aplikasi KDKMP Mart */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="mart-app-url-input" className="font-bold text-slate-900 flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                  URL Aplikasi KDKMP Mart (di akun AI Studio Anda)
+                </label>
+              </div>
+              <input
+                id="mart-app-url-input"
+                type="url"
+                disabled={!isAdmin}
+                value={martUrlDraft}
+                onChange={(e) => setMartUrlDraft(e.target.value)}
+                placeholder="https://... (URL preview atau domain publik KDKMP Mart)"
+                className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 disabled:bg-slate-50"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={savingMartLink}
+                    onClick={() => void handleSaveMartLinkClick()}
+                    className="min-h-[36px] rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {savingMartLink ? 'Menyimpan...' : 'Simpan Tautan Mart'}
+                  </button>
+                )}
+                {safeMartUrl && (
+                  <>
+                    <a
+                      href={safeMartUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Buka KDKMP Mart
+                    </a>
+                    <a
+                      href={autoConnectMartUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Buka KDKMP Mart (Auto-Connect)
+                    </a>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Aksi Sinkron Katalog & Pesanan */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={!isAdmin || publishingCatalog || !isConnected || Boolean(effectiveMismatch)}
+                onClick={() => void onPublishCatalog?.()}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-45"
+              >
+                <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                {publishingCatalog ? 'Mempublikasikan...' : 'Sinkron Katalog_Publik'}
+              </button>
+              <button
+                type="button"
+                disabled={testingCatalog || !isConnected}
+                onClick={() => void handleTestCatalog()}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-45"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${testingCatalog ? 'animate-spin' : ''}`} />
+                {testingCatalog ? 'Menguji...' : 'Tes getCatalog'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void onRefreshMarketplaceOrders?.();
+                  onOpenMarketplaceOrders?.();
+                }}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                Tarik Pesanan Mart
+              </button>
+            </div>
+
+            {catalogTestSummary && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                <span>{catalogTestSummary}</span>
+              </div>
+            )}
+
+            {/* Paket Konfigurasi & Prompt untuk App KDKMP Mart */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 text-xs">
+              <p className="font-bold text-slate-900">
+                Hubungkan Aplikasi KDKMP Mart (Salin ke App KDKMP Mart Anda)
+              </p>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Paket konfigurasi di bawah ini hanya berisi endpoint publik (<span className="font-mono">/api/public/*</span> &amp; URL Web App GAS publik) tanpa menyertakan Token API Admin ataupun data rahasia koperasi.
+              </p>
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1 font-mono text-[10px] text-slate-700 break-all">
+                <div>Bridge Catalog: {originUrl ? `${originUrl}/api/public/catalog` : '/api/public/catalog'}</div>
+                <div>Bridge Order: {originUrl ? `${originUrl}/api/public/order` : '/api/public/order'}</div>
+                {activeGasUrl && <div>GAS Gatekeeper: {activeGasUrl}</div>}
+                <div>Tenant ID: {tenant.tenantId}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMartJson()}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin Konfigurasi JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMartPrompt()}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Salin Prompt Setup KDKMP Mart
+                </button>
+              </div>
+            </div>
           </div>
         ) : (
           <div className="space-y-4">
@@ -987,12 +1381,29 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={handleDownloadCode}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh Code.gs
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowCode((v) => !v)}
                   className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   {showCode ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   {showCode ? 'Tutup Kode' : 'Lihat Code.gs'}
                 </button>
+                <a
+                  href="/code.gs"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka Raw Code.gs
+                </a>
                 <button
                   type="button"
                   onClick={handleExportProfile}
@@ -1032,8 +1443,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               {showCode && (
                 <textarea
                   readOnly
-                  rows={8}
+                  rows={14}
                   value={masterCodeGs}
+                  onFocus={(e) => e.target.select()}
                   className="w-full rounded-xl border border-slate-200 bg-slate-900 p-3 font-mono text-[10px] leading-relaxed text-emerald-300"
                 />
               )}

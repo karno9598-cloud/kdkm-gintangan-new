@@ -2428,6 +2428,9 @@ export async function pullCloudViaProxy(
         unit: String(det.unit || r.Satuan || 'Pcs'),
         batch: String(det.batch || r.Batch_Lot || '-'),
         expDate: String(det.expDate || r.Exp_Date || '-'),
+        ...(det.publishToMart !== undefined ? { publishToMart: Boolean(det.publishToMart) } : {}),
+        ...(det.martDescription ? { martDescription: String(det.martDescription) } : {}),
+        ...(det.martPhotoUrl ? { martPhotoUrl: String(det.martPhotoUrl) } : {}),
         syncStatus: 'synced',
       };
     });
@@ -3306,4 +3309,121 @@ export async function archiveLegacyFilesToCloud(params: {
   }
   return { ok: true, uploaded };
 }
+
+export interface KatalogPublikRow {
+  id: string;
+  sku: string;
+  nama: string;
+  kategori: string;
+  harga_jual: number;
+  stok: number;
+  satuan: string;
+  deskripsi: string;
+  foto_url: string;
+  status_tampil: 'TAMPIL' | 'ARSIP';
+  updated_at: string;
+}
+
+export function buildCatalogRowsFromProducts(products: Product[]): KatalogPublikRow[] {
+  const nowIso = new Date().toISOString();
+  return products.map((p) => ({
+    id: p.id,
+    sku: p.sku || '',
+    nama: p.name || '-',
+    kategori: p.category || 'Reguler',
+    harga_jual: Math.max(0, Math.round(safeNum(p.sellPrice, 0))),
+    stok: Math.max(0, safeNum(p.stock, 0)),
+    satuan: p.unit || 'Pcs',
+    deskripsi: p.martDescription || '',
+    foto_url: p.martPhotoUrl || '',
+    status_tampil: p.publishToMart === false ? 'ARSIP' : 'TAMPIL',
+    updated_at: nowIso,
+  }));
+}
+
+export async function publishCatalogToCloud(params: {
+  url?: string;
+  syncToken?: string;
+  tenantId?: string;
+  adminToken: string;
+  products: Product[];
+}): Promise<{ ok: boolean; count: number; error?: string; errorCode?: string }> {
+  const rows = buildCatalogRowsFromProducts(params.products);
+  if (rows.length === 0) {
+    return { ok: false, count: 0, error: 'Belum ada produk di Gudang untuk dipublikasikan ke KDKMP Mart.' };
+  }
+  try {
+    const res = await fetch('/api/cloud/publish-catalog', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.adminToken}`,
+      },
+      body: JSON.stringify({
+        ...(params.url?.trim() ? { url: params.url.trim() } : {}),
+        ...(params.syncToken?.trim() ? { syncToken: params.syncToken.trim() } : {}),
+        ...(params.tenantId?.trim() ? { tenantId: params.tenantId.trim() } : {}),
+        rows,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        count: 0,
+        errorCode: json.errorCode,
+        error: json.error || 'Gagal menerbitkan katalog produk ke KDKMP Mart.',
+      };
+    }
+    return { ok: true, count: rows.length };
+  } catch (err) {
+    return {
+      ok: false,
+      count: 0,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi server.',
+    };
+  }
+}
+
+export async function testPublicCatalogEndpoint(params: {
+  url?: string;
+  tenantId?: string;
+}): Promise<{ ok: boolean; itemCount: number; cached?: boolean; tenantId?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/cloud/test-catalog', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(params.url?.trim() ? { url: params.url.trim() } : {}),
+        ...(params.tenantId?.trim() ? { tenantId: params.tenantId.trim() } : {}),
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      catalog?: { items?: unknown[]; cached?: boolean; tenantId?: string };
+    };
+    if (!res.ok || !json.ok || !json.catalog) {
+      return { ok: false, itemCount: 0, error: json.error || 'Endpoint getCatalog gagal diuji.' };
+    }
+    const items = Array.isArray(json.catalog.items) ? json.catalog.items : [];
+    return {
+      ok: true,
+      itemCount: items.length,
+      cached: Boolean(json.catalog.cached),
+      tenantId: typeof json.catalog.tenantId === 'string' ? json.catalog.tenantId : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      itemCount: 0,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi endpoint getCatalog.',
+    };
+  }
+}
+
 

@@ -69,6 +69,7 @@ export interface LiveServerEnvelope {
   sharedGasUrl?: string;
   sharedGasSource?: 'env' | 'admin' | 'none';
   hasServerGasToken?: boolean;
+  martAppUrl?: string;
   deletedSarprasIds?: string[];
   deletedVehicleIds?: string[];
   deletedEmployeeIds?: string[];

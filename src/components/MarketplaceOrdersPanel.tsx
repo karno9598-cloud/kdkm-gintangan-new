@@ -9,13 +9,14 @@ import {
   ShoppingBag,
   User,
 } from 'lucide-react';
-import { formatDateTimeID, formatRp } from '../lib/format';
+import { formatDateTimeID, formatRp, isSafeHttpUrl } from '../lib/format';
 import type { MarketplaceOrder, MarketplaceOrderItem, MarketplaceOrderStatus, Product } from '../types';
 
 interface MarketplaceOrdersPanelProps {
   orders: MarketplaceOrder[];
   products: Product[];
   connected: boolean;
+  martAppUrl?: string;
   loading: boolean;
   tenantMismatchError?: string | null;
   processingOrderId?: string | null;
@@ -102,7 +103,7 @@ export function normalizeMarketplaceRows(rawRows: Array<Record<string, unknown>>
 
     result.push({
       orderId,
-      createdAt: String(row.created_at ?? row.createdAt ?? row.timestamp ?? new Date().toISOString()),
+      createdAt: String(row.created_at ?? row.createdAt ?? row.tanggal ?? row.timestamp ?? new Date().toISOString()),
       customerName: String(row.customer_name ?? row.customerName ?? row.nama_pembeli ?? 'Pembeli Publik').trim(),
       customerPhone: String(row.customer_phone ?? row.customerPhone ?? row.no_hp ?? '').trim(),
       customerAddress: String(row.customer_address ?? row.customerAddress ?? row.alamat ?? '').trim(),
@@ -128,6 +129,7 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
   orders,
   products,
   connected,
+  martAppUrl,
   loading,
   tenantMismatchError,
   processingOrderId,
@@ -137,6 +139,7 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
   onOpenCloudSettings,
 }) => {
   const [filter, setFilter] = useState<'ALL' | MarketplaceOrderStatus>('ALL');
+  const safeMartUrl = martAppUrl && isSafeHttpUrl(martAppUrl) ? martAppUrl.trim() : '';
 
   const productIndex = useMemo(() => {
     const byId = new Map<string, Product>();
@@ -182,15 +185,26 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Pesanan dari Marketplace Publik
+              Pesanan dari KDKMP Mart (Marketplace Publik)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-              Membaca tab <span className="font-mono font-semibold text-slate-700">Order_Marketplace</span>. Saat kasir/gudang menekan{' '}
+              Menerima pesanan langsung dari KDKMP Mart via Server Bridge &amp; tab <span className="font-mono font-semibold text-slate-700">Order_Marketplace</span>. Saat kasir/gudang menekan{' '}
               <strong>Proses ke POS</strong>, stok Gudang dipotong resmi, nomor transaksi <span className="font-mono">pos_ref_id</span> dicatat, dan status berubah menjadi <strong>SELESAI</strong>.
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {safeMartUrl && (
+            <a
+              href={safeMartUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Buka KDKMP Mart
+            </a>
+          )}
           {!connected && onOpenCloudSettings && (
             <button
               type="button"
@@ -198,12 +212,12 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
               className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              Atur Koneksi Cloud
+              Hubungkan KDKMP Mart
             </button>
           )}
           <button
             type="button"
-            disabled={loading || !connected}
+            disabled={loading}
             onClick={() => void onRefresh()}
             className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
           >
@@ -223,19 +237,19 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
         </div>
       )}
 
-      {!connected && (
-        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center space-y-2">
+      {!connected && orders.length === 0 && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-center space-y-2">
           <Package className="w-7 h-7 text-slate-400 mx-auto" />
           <p className="text-xs font-semibold text-slate-700">
-            Koperasi ini belum terhubung ke Google Sheets pusat.
+            Mode Server Bridge Aktif (Google Sheets Opsional)
           </p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Hubungkan URL Web App Google Apps Script melalui menu Sinkronisasi Cloud → tab <strong>Aktivasi &amp; Lisensi Koperasi</strong> untuk menarik pesanan dari aplikasi Marketplace Publik.
+          <p className="text-xs text-slate-500 max-w-lg mx-auto">
+            KDKMP Mart sudah dapat terhubung ke Server Bridge aplikasi ini, atau hubungkan juga URL Web App Google Apps Script di menu <strong>Sinkronisasi Cloud → KDKMP Mart</strong> agar pesanan masuk ke tab <span className="font-mono">Order_Marketplace</span>.
           </p>
         </div>
       )}
 
-      {connected && (
+      {(connected || orders.length > 0) && (
         <>
           <div className="flex flex-wrap items-center gap-1.5">
             {(['ALL', 'BARU', 'SELESAI', 'BATAL'] as const).map((key) => {

@@ -448,10 +448,33 @@ function getPublicCatalog_(ss) {
 }
 
 function handleCreateOrder_(ss, body) {
-  var namaPembeli = String(body.nama_pembeli || body.namaPembeli || '').trim().slice(0, 120);
-  var noHp = String(body.no_hp || body.noHp || '').replace(/[^\d+\-\s]/g, '').trim().slice(0, 32);
-  var alamat = String(body.alamat || '').trim().slice(0, 300);
-  var catatan = String(body.catatan || '').trim().slice(0, 300);
+  var namaPembeli = String(
+    body.nama_pembeli || body.namaPembeli || body.customer_name || body.customerName || ''
+  )
+    .trim()
+    .slice(0, 120);
+  var noHp = String(
+    body.no_hp || body.noHp || body.customer_phone || body.customerPhone || ''
+  )
+    .replace(/[^\d+\-\s]/g, '')
+    .trim()
+    .slice(0, 32);
+  var alamat = String(
+    body.alamat || body.customer_address || body.customerAddress || ''
+  )
+    .trim()
+    .slice(0, 300);
+  var metodeBayar = String(
+    body.metode_bayar || body.payment_method || body.paymentMethod || ''
+  )
+    .trim()
+    .slice(0, 40);
+  var rawCatatan = String(body.catatan || body.notes || '')
+    .trim()
+    .slice(0, 240);
+  var catatan = metodeBayar
+    ? ('[Bayar: ' + metodeBayar + ']' + (rawCatatan ? ' ' + rawCatatan : '')).slice(0, 300)
+    : rawCatatan;
   var items = Array.isArray(body.items) ? body.items : [];
 
   if (!namaPembeli || !noHp || items.length === 0) {
@@ -466,12 +489,12 @@ function handleCreateOrder_(ss, body) {
   var computedTotal = 0;
   for (var i = 0; i < Math.min(items.length, 50); i++) {
     var it = items[i] || {};
-    var qty = Math.max(1, Math.min(9999, Math.round(Number(it.qty) || 1)));
-    var price = Math.max(0, Math.round(Number(it.price || it.harga_jual) || 0));
-    var name = String(it.name || it.nama || '').trim().slice(0, 140);
+    var qty = Math.max(1, Math.min(9999, Math.round(Number(it.qty || it.quantity) || 1)));
+    var price = Math.max(0, Math.round(Number(it.price || it.harga_jual || it.harga) || 0));
+    var name = String(it.name || it.nama || it.productName || '').trim().slice(0, 140);
     if (!name) continue;
     cleanItems.push({
-      productId: String(it.productId || it.id || '').slice(0, 64),
+      productId: String(it.productId || it.product_id || it.id || '').slice(0, 64),
       sku: String(it.sku || '').slice(0, 64),
       name: name,
       qty: qty,
@@ -521,6 +544,7 @@ function handleCreateOrder_(ss, body) {
     order_id: orderId,
     status_order: 'BARU',
     total: total,
+    tenantId: tenantId,
     time: nowIso,
   };
 }
@@ -541,11 +565,16 @@ function upsertRows_(ss, sheetName, keyField, rows) {
 
   var lastRow = sh.getLastRow();
   var existingRowByKey = {};
+  var existingValuesByRow = {};
   if (lastRow > 1) {
-    var keyVals = sh.getRange(2, keyCol + 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < keyVals.length; i++) {
-      var k = String(keyVals[i][0] || '').trim();
-      if (k) existingRowByKey[k] = i + 2;
+    var allVals = sh.getRange(2, 1, lastRow - 1, headerRow.length).getValues();
+    for (var i = 0; i < allVals.length; i++) {
+      var k = String(allVals[i][keyCol] || '').trim();
+      if (k) {
+        var rNum = i + 2;
+        existingRowByKey[k] = rNum;
+        existingValuesByRow[rNum] = allVals[i];
+      }
     }
   }
 
@@ -553,16 +582,26 @@ function upsertRows_(ss, sheetName, keyField, rows) {
   for (var j = 0; j < list.length; j++) {
     var obj = list[j] || {};
     var rowKey = String(obj[keyField] || '').trim();
-    var values = headerRow.map(function (h) {
+    var targetRowNum = rowKey ? existingRowByKey[rowKey] : 0;
+    var prevRow = targetRowNum ? existingValuesByRow[targetRowNum] : null;
+    var values = headerRow.map(function (h, idx) {
       var v = obj[h];
+      if (v === undefined && prevRow) {
+        return prevRow[idx];
+      }
       if (v && typeof v === 'object') return safeCell_(JSON.stringify(v));
       return safeCell_(v !== undefined ? v : '');
     });
-    if (rowKey && existingRowByKey[rowKey]) {
-      sh.getRange(existingRowByKey[rowKey], 1, 1, values.length).setValues([values]);
+    if (targetRowNum) {
+      sh.getRange(targetRowNum, 1, 1, values.length).setValues([values]);
+      existingValuesByRow[targetRowNum] = values;
     } else {
       sh.appendRow(values);
-      if (rowKey) existingRowByKey[rowKey] = sh.getLastRow();
+      if (rowKey) {
+        var insertedRow = sh.getLastRow();
+        existingRowByKey[rowKey] = insertedRow;
+        existingValuesByRow[insertedRow] = values;
+      }
     }
     upserted++;
   }
@@ -666,6 +705,22 @@ function appendItemsLegacy_(ss, items) {
           Updated_At: new Date().toISOString(),
         },
       ]);
+      // Otomatis sinkronkan produk ke Katalog_Publik agar KDKMP Mart selalu mendapat stok & harga terkini
+      var catalogRow = {
+        id: det.id || it.id,
+        sku: det.sku || '',
+        nama: det.name || '',
+        kategori: det.category || 'Reguler',
+        harga_jual: sellP,
+        stok: stokVal,
+        satuan: det.unit || 'Pcs',
+        updated_at: new Date().toISOString(),
+      };
+      if (det.martDescription !== undefined) catalogRow.deskripsi = String(det.martDescription || '');
+      if (det.martPhotoUrl !== undefined) catalogRow.foto_url = String(det.martPhotoUrl || '');
+      if (det.publishToMart === false) catalogRow.status_tampil = 'ARSIP';
+      else if (det.publishToMart === true) catalogRow.status_tampil = 'TAMPIL';
+      upsertRows_(ss, TAB_CATALOG, 'id', [catalogRow]);
     }
     count++;
   }
@@ -692,6 +747,9 @@ function doGet(e) {
           coopName: cfg.coopName || 'KDKMP Digital',
           coopTagline: cfg.coopTagline || '',
           coopAddress: cfg.coopAddress || '',
+          themeColor: cfg.themeColor || '#1B5E20',
+          accentColor: cfg.accentColor || '#D4A017',
+          martAppUrl: cfg.martAppUrl || '',
           spreadsheetId: ss.getId(),
           driveFolderId: cfg.driveFolderId || '',
           tokenRequired: isTokenRequired_(),
@@ -820,6 +878,7 @@ function doPost(e) {
         ownerEmail: incoming.ownerEmail !== undefined ? String(incoming.ownerEmail).slice(0, 120) : undefined,
         themeColor: incoming.themeColor !== undefined ? String(incoming.themeColor).slice(0, 16) : undefined,
         accentColor: incoming.accentColor !== undefined ? String(incoming.accentColor).slice(0, 16) : undefined,
+        martAppUrl: incoming.martAppUrl !== undefined ? String(incoming.martAppUrl).slice(0, 300) : undefined,
         spreadsheetId: ss.getId(),
       };
       if (reqTenant) {

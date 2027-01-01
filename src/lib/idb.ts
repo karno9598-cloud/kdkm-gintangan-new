@@ -47,12 +47,22 @@ function getTenantPrefix(tenantId: string): string {
   return `tenant:${sanitizeTenantId(tenantId)}:internal:`;
 }
 
+const IDB_TIMEOUT_MS = 1500;
+
 function openDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') {
       resolve(null);
       return;
     }
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = setTimeout(() => finish(null), IDB_TIMEOUT_MS);
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
@@ -61,10 +71,11 @@ function openDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_NAME);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -75,6 +86,17 @@ async function idbGet<T>(key: string): Promise<T | null> {
     return memoryStore.has(key) ? (memoryStore.get(key) as T) : null;
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: T | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(
+      () => finish(memoryStore.has(key) ? (memoryStore.get(key) as T) : null),
+      IDB_TIMEOUT_MS
+    );
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
@@ -82,11 +104,12 @@ async function idbGet<T>(key: string): Promise<T | null> {
       req.onsuccess = () => {
         const val = req.result !== undefined ? (req.result as T) : null;
         if (val !== null) memoryStore.set(key, val);
-        resolve(val);
+        finish(val);
       };
-      req.onerror = () => resolve(memoryStore.has(key) ? (memoryStore.get(key) as T) : null);
+      req.onerror = () => finish(memoryStore.has(key) ? (memoryStore.get(key) as T) : null);
+      tx.onabort = () => finish(memoryStore.has(key) ? (memoryStore.get(key) as T) : null);
     } catch {
-      resolve(memoryStore.has(key) ? (memoryStore.get(key) as T) : null);
+      finish(memoryStore.has(key) ? (memoryStore.get(key) as T) : null);
     }
   });
 }
@@ -96,14 +119,23 @@ async function idbSet<T>(key: string, value: T): Promise<boolean> {
   const db = await openDb();
   if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), IDB_TIMEOUT_MS);
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       const req = store.put(value, key);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
+      req.onsuccess = () => finish(true);
+      req.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      resolve(false);
+      finish(false);
     }
   });
 }
