@@ -66,7 +66,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
 
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
-  const [wilayah, setWilayah] = useState('Blimbingsari, Banyuwangi');
+  const [wilayah, setWilayah] = useState('KDKMP Digital');
   const [negara, setNegara] = useState('Indonesia');
   const [alamat, setAlamat] = useState('');
   const [gpsTone, setGpsTone] = useState<'ok' | 'warn' | 'err'>('warn');
@@ -230,7 +230,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
     setDraftNegara(GINTANGAN_PRESET.negara);
     setDraftAlamat(GINTANGAN_PRESET.alamat);
     setGpsTone('ok');
-    setGpsText('Preset KDKMP Gintangan Blimbingsari, Banyuwangi aktif');
+    setGpsText('Preset Lokasi Koperasi aktif');
     if (GINTANGAN_PRESET.lat !== null && GINTANGAN_PRESET.lng !== null) {
       let settled = false;
       const timer = window.setTimeout(() => {
@@ -271,7 +271,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
       if (!navigator.geolocation) {
         if (!manualGeoOverrideRef.current) {
           setGpsTone('err');
-          setGpsText('GPS tidak didukung — gunakan Edit Lokasi atau Preset Gintangan');
+          setGpsText('GPS tidak didukung — gunakan Edit Lokasi atau Preset Koperasi');
         }
         return;
       }
@@ -313,7 +313,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
         () => {
           if (manualGeoOverrideRef.current) return;
           setGpsTone('warn');
-          setGpsText('Izin GPS belum aktif — gunakan Edit Lokasi atau Preset Gintangan');
+          setGpsText('Izin GPS belum aktif — gunakan Edit Lokasi atau Preset Koperasi');
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
       );
@@ -720,7 +720,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
             onClick={applyPreset}
             className="rounded-md border border-current/25 bg-white/70 px-2 py-0.5 text-[10px] font-semibold hover:bg-white"
           >
-            Preset Gintangan
+            Preset Koperasi
           </button>
         </div>
       </div>
@@ -758,7 +758,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
                 type="text"
                 value={draftWilayah}
                 onChange={(e) => setDraftWilayah(e.target.value)}
-                placeholder="Contoh: Blimbingsari, Banyuwangi"
+                placeholder="Contoh: Kecamatan, Kabupaten"
                 className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-red-700"
               />
             </div>
@@ -782,7 +782,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
               rows={2}
               value={draftAlamat}
               onChange={(e) => setDraftAlamat(e.target.value)}
-              placeholder="Contoh: Jl. Raya Gintangan, Dusun Krajan, Blimbingsari, Banyuwangi 68462"
+              placeholder="Contoh: Jl. Desa Makmur No. 10, Kecamatan, Kabupaten"
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 resize-y focus:border-red-700"
             />
           </div>
@@ -838,7 +838,7 @@ export const LiveGpsCamera: React.FC<LiveGpsCameraProps> = ({
                 onClick={applyPreset}
                 className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
               >
-                Preset Gintangan
+                Preset Koperasi
               </button>
               {isCustomGeo && (
                 <button

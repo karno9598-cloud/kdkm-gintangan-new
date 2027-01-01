@@ -12,10 +12,11 @@ import {
   ShieldCheck,
   ShoppingBag,
 } from 'lucide-react';
-import type { GoodsReceipt, Product, StockLog } from '../types';
+import type { GoodsReceipt, MarketplaceOrder, Product, StockLog } from '../types';
 import { copyToClipboard, formatDateTimeID, formatRp, isSafeHttpUrl, safeNum } from '../lib/format';
 import { Modal } from '../components/Modal';
 import { GoodsReceiptSection } from '../components/GoodsReceiptSection';
+import { MarketplaceOrdersPanel } from '../components/MarketplaceOrdersPanel';
 
 interface GudangViewProps {
   products: Product[];
@@ -46,6 +47,14 @@ interface GudangViewProps {
   onOpenPhoto: (src: string, title: string) => void;
   onPrintBA: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
+  marketplaceOrders?: MarketplaceOrder[];
+  marketplaceConnected?: boolean;
+  marketplaceLoading?: boolean;
+  marketplaceTenantMismatch?: string | null;
+  marketplaceProcessingId?: string | null;
+  onRefreshMarketplaceOrders?: () => Promise<void> | void;
+  onProcessMarketplaceOrder?: (order: MarketplaceOrder) => Promise<void> | void;
+  onOpenCloudSettings?: () => void;
 }
 
 export const GudangView: React.FC<GudangViewProps> = ({
@@ -66,8 +75,16 @@ export const GudangView: React.FC<GudangViewProps> = ({
   onOpenPhoto,
   onPrintBA,
   onNotify,
+  marketplaceOrders = [],
+  marketplaceConnected = false,
+  marketplaceLoading = false,
+  marketplaceTenantMismatch = null,
+  marketplaceProcessingId = null,
+  onRefreshMarketplaceOrders,
+  onProcessMarketplaceOrder,
+  onOpenCloudSettings,
 }) => {
-  const [subTab, setSubTab] = useState<'stok' | 'terima'>('stok');
+  const [subTab, setSubTab] = useState<'stok' | 'terima' | 'marketplace'>('stok');
   const [openCreateSignal, setOpenCreateSignal] = useState(0);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -195,6 +212,29 @@ export const GudangView: React.FC<GudangViewProps> = ({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('marketplace')}
+            className={`inline-flex items-center gap-1.5 min-h-[36px] rounded-lg px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
+              subTab === 'marketplace'
+                ? 'bg-emerald-700 text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            Pesanan Marketplace
+            {marketplaceOrders.filter((o) => o.statusOrder === 'BARU').length > 0 && (
+              <span
+                className={`ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                  subTab === 'marketplace'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {marketplaceOrders.filter((o) => o.statusOrder === 'BARU').length}
+              </span>
+            )}
+          </button>
         </div>
 
         {subTab === 'stok' && (
@@ -213,7 +253,20 @@ export const GudangView: React.FC<GudangViewProps> = ({
         )}
       </div>
 
-      {subTab === 'terima' ? (
+      {subTab === 'marketplace' ? (
+        <MarketplaceOrdersPanel
+          orders={marketplaceOrders}
+          products={products}
+          connected={marketplaceConnected}
+          loading={marketplaceLoading}
+          tenantMismatchError={marketplaceTenantMismatch}
+          processingOrderId={marketplaceProcessingId}
+          sourceView="gudang"
+          onRefresh={() => onRefreshMarketplaceOrders?.()}
+          onProcessOrder={(order) => onProcessMarketplaceOrder?.(order)}
+          onOpenCloudSettings={onOpenCloudSettings}
+        />
+      ) : subTab === 'terima' ? (
         <GoodsReceiptSection
           products={products}
           receipts={goodsReceipts}

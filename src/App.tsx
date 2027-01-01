@@ -36,6 +36,7 @@ import type {
   GasConfig,
   GoodsReceipt,
   LoginLog,
+  MarketplaceOrder,
   ReportAiAnalysis,
   ReportArchive,
   ReportExportStatus,
@@ -53,14 +54,24 @@ import type {
   VehicleItem,
   VehicleLog,
 } from './types';
+import {
+  DEFAULT_DEMO_TENANT,
+  resetTenantConfigToDemo,
+  useTenantConfig,
+  type TenantConfig,
+} from './config/tenant';
+import { normalizeMarketplaceRows } from './components/MarketplaceOrdersPanel';
 import { createDefaultState, normalizeState } from './lib/defaultData';
 import {
+  clearTenantData,
+  enqueueOutboxItem,
   getDeviceSession,
   getStoredGasConfig,
   getStoredState,
   saveDeviceSession,
   saveStoredGasConfig,
   saveStoredState,
+  switchTenant,
 } from './lib/idb';
 import {
   cleanFileName,
@@ -312,9 +323,14 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export default function App() {
+  const { tenant, replaceTenantConfig } = useTenantConfig();
   const [ready, setReady] = useState(false);
   const [state, setState] = useState<AppState>(() => createDefaultState());
   const [gasConfig, setGasConfig] = useState<GasConfig>({ url: '', autoSync: false, lastSync: '' });
+  const [tenantMismatchError, setTenantMismatchError] = useState<string | null>(null);
+  const [marketplaceOrders, setMarketplaceOrders] = useState<MarketplaceOrder[]>([]);
+  const [marketplaceLoading, setMarketplaceLoading] = useState(false);
+  const [marketplaceProcessingId, setMarketplaceProcessingId] = useState<string | null>(null);
 
   const [role, setRole] = useState<Role>('kasir');
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
@@ -364,6 +380,10 @@ export default function App() {
   activeTabRef.current = activeTab;
   const gasConfigRef = useRef(gasConfig);
   gasConfigRef.current = gasConfig;
+  const tenantRef = useRef(tenant);
+  tenantRef.current = tenant;
+  const tenantMismatchRef = useRef(tenantMismatchError);
+  tenantMismatchRef.current = tenantMismatchError;
   const adminTokenRef = useRef(adminToken);
   adminTokenRef.current = adminToken;
   const autoSyncInFlightRef = useRef(false);
@@ -2061,7 +2081,9 @@ export default function App() {
       options?: { successMessage?: string; failureMessage?: string; silent?: boolean }
     ) => {
       const targetUrl = gasConfigRef.current.url.trim();
-      if (!targetUrl || !navigator.onLine || autoSyncInFlightRef.current) return false;
+      if (!targetUrl || !navigator.onLine || autoSyncInFlightRef.current || tenantMismatchRef.current) {
+        return false;
+      }
       if (countPendingSync(snapshot) === 0) return false;
       autoSyncInFlightRef.current = true;
       const uploadedIds = captureSyncedIds(snapshot);
@@ -2069,10 +2091,18 @@ export default function App() {
         const res = await pushCloudViaProxy(
           undefined,
           snapshot,
-          undefined,
-          adminTokenRef.current || undefined
+          tenantRef.current.apiToken || undefined,
+          adminTokenRef.current || undefined,
+          tenantRef.current.tenantId
         );
         if (!res.ok) {
+          if (res.errorCode === 'TENANT_MISMATCH') {
+            setTenantMismatchError(
+              res.error || 'TENANT_MISMATCH: Spreadsheet tidak cocok dengan tenant perangkat ini.'
+            );
+            notify(res.error || 'TENANT_MISMATCH — antrean outbox diblokir.', 'error');
+            return false;
+          }
           if (!options?.silent && options?.failureMessage) {
             notify(options.failureMessage, 'warning');
           }
@@ -2111,7 +2141,8 @@ export default function App() {
       (!state.activeLogin && !isAdminAuthenticated) ||
       !gasConfig.url ||
       pendingSyncCount <= 0 ||
-      syncing
+      syncing ||
+      Boolean(tenantMismatchError)
     ) {
       return;
     }
@@ -2135,6 +2166,7 @@ export default function App() {
     gasConfig.url,
     pendingSyncCount,
     syncing,
+    tenantMismatchError,
     runBackgroundSync,
   ]);
 
@@ -2179,6 +2211,10 @@ export default function App() {
   }, [ready, isAdminAuthenticated, applyCentralGasConfig, runBackgroundSync]);
 
   const handleSyncNow = async (urlInput: string, syncToken: string) => {
+    if (tenantMismatchRef.current) {
+      notify('Sinkronisasi diblokir karena TENANT_MISMATCH. Periksa koneksi di tab Aktivasi.', 'error');
+      return;
+    }
     const targetUrl = (urlInput || gasConfigRef.current.url).trim();
     if (!targetUrl) {
       notify(
@@ -2205,10 +2241,16 @@ export default function App() {
       const res = await pushCloudViaProxy(
         isAdminAuthenticated ? targetUrl : undefined,
         snapshot,
-        syncToken || undefined,
-        adminToken || undefined
+        syncToken || tenantRef.current.apiToken || undefined,
+        adminToken || undefined,
+        tenantRef.current.tenantId
       );
       if (!res.ok) {
+        if (res.errorCode === 'TENANT_MISMATCH') {
+          setTenantMismatchError(
+            res.error || 'TENANT_MISMATCH: Spreadsheet tidak cocok dengan tenant perangkat ini.'
+          );
+        }
         notify(res.error || 'Sinkronisasi gagal.', 'error');
         return;
       }
@@ -2237,6 +2279,10 @@ export default function App() {
   };
 
   const handlePullLive = async (urlInput: string, syncToken: string) => {
+    if (tenantMismatchRef.current) {
+      notify('Tarik data & auto-merge diblokir karena TENANT_MISMATCH.', 'error');
+      return;
+    }
     const targetUrl = (urlInput || gasConfigRef.current.url).trim();
     if (!targetUrl) {
       notify(
@@ -2261,10 +2307,16 @@ export default function App() {
       const res = await pullCloudViaProxy(
         isAdminAuthenticated ? targetUrl : undefined,
         stateRef.current,
-        syncToken || undefined,
-        adminToken || undefined
+        syncToken || tenantRef.current.apiToken || undefined,
+        adminToken || undefined,
+        tenantRef.current.tenantId
       );
       if (!res.ok || !res.nextState) {
+        if (res.errorCode === 'TENANT_MISMATCH') {
+          setTenantMismatchError(
+            res.error || 'TENANT_MISMATCH: Auto-merge diblokir demi mencegah pencampuran data.'
+          );
+        }
         notify(res.error || 'Gagal menarik data live.', 'error');
         return;
       }
@@ -2294,6 +2346,308 @@ export default function App() {
       setPulling(false);
     }
   };
+
+  // Multi-tenant switch & reset handlers
+  const handleActivateTenant = useCallback(
+    async (nextTenant: TenantConfig) => {
+      const prevLogin = stateRef.current.activeLogin;
+      const switched = await switchTenant(nextTenant);
+      replaceTenantConfig(switched.config);
+      setTenantMismatchError(null);
+      setMarketplaceOrders([]);
+      const baseState = switched.state ? normalizeState(switched.state) : createDefaultState();
+      const freshState: AppState = prevLogin
+        ? { ...baseState, activeLogin: prevLogin }
+        : baseState;
+      stateRef.current = freshState;
+      setState(freshState);
+      const nextGas: GasConfig = {
+        ...switched.gasConfig,
+        url: switched.config.gasWebAppUrl || switched.gasConfig.url || '',
+        autoSync: Boolean(switched.config.gasWebAppUrl || switched.gasConfig.url),
+      };
+      gasConfigRef.current = nextGas;
+      setGasConfig(nextGas);
+    },
+    [replaceTenantConfig]
+  );
+
+  const handleResetToDemo = useCallback(async () => {
+    const oldTenantId = tenantRef.current.tenantId;
+    const prevLogin = stateRef.current.activeLogin;
+    if (oldTenantId && oldTenantId !== 'demo') {
+      await clearTenantData(oldTenantId);
+    }
+    const demoCfg = resetTenantConfigToDemo();
+    const switched = await switchTenant({ ...DEFAULT_DEMO_TENANT, ...demoCfg });
+    replaceTenantConfig(switched.config);
+    setTenantMismatchError(null);
+    setMarketplaceOrders([]);
+    const baseState = switched.state ? normalizeState(switched.state) : createDefaultState();
+    const freshState: AppState = prevLogin ? { ...baseState, activeLogin: prevLogin } : baseState;
+    stateRef.current = freshState;
+    setState(freshState);
+    const nextGas: GasConfig = { url: '', autoSync: false, lastSync: '' };
+    gasConfigRef.current = nextGas;
+    setGasConfig(nextGas);
+    setCentralGasSource('none');
+  }, [replaceTenantConfig]);
+
+  // Public Marketplace Orders (Order_Marketplace tab) handlers
+  const handleRefreshMarketplaceOrders = useCallback(async () => {
+    const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
+    if (!targetUrl) {
+      notify('Hubungkan URL Web App GAS terlebih dahulu pada Sinkronisasi Cloud.', 'warning');
+      return;
+    }
+    setMarketplaceLoading(true);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (adminTokenRef.current) headers.Authorization = `Bearer ${adminTokenRef.current}`;
+      const res = await fetch('/api/cloud/marketplace-orders', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          url: targetUrl,
+          syncToken: tenantRef.current.apiToken || undefined,
+          tenantId: tenantRef.current.tenantId,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        errorCode?: string;
+        rows?: Array<Record<string, unknown>>;
+      };
+      if (!json.ok) {
+        if (json.errorCode === 'TENANT_MISMATCH') {
+          setTenantMismatchError(
+            json.error || 'TENANT_MISMATCH: Akses Order_Marketplace diblokir.'
+          );
+        }
+        notify(json.error || 'Gagal memuat pesanan marketplace.', 'error');
+        return;
+      }
+      setTenantMismatchError(null);
+      const parsed = normalizeMarketplaceRows(Array.isArray(json.rows) ? json.rows : []);
+      setMarketplaceOrders(parsed);
+      const baruCount = parsed.filter((o) => o.statusOrder === 'BARU').length;
+      notify(
+        parsed.length > 0
+          ? `${parsed.length} pesanan marketplace dimuat (${baruCount} berstatus BARU).`
+          : 'Belum ada pesanan baru di tab Order_Marketplace.',
+        'info'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal menghubungi server.', 'error');
+    } finally {
+      setMarketplaceLoading(false);
+    }
+  }, [notify]);
+
+  const handleProcessMarketplaceOrder = useCallback(
+    async (order: MarketplaceOrder) => {
+      if (readOnly) return;
+      if (tenantMismatchRef.current) {
+        notify('TENANT_MISMATCH — tidak dapat memproses pesanan marketplace.', 'error');
+        return;
+      }
+      if (order.statusOrder !== 'BARU') {
+        notify(`Pesanan ${order.orderId} sudah berstatus ${order.statusOrder}.`, 'warning');
+        return;
+      }
+
+      const prev = stateRef.current;
+      const mappedItems: Array<{ productId: string; name: string; qty: number; price: number }> = [];
+      for (const it of order.items) {
+        const matched =
+          (it.productId && prev.products.find((p) => p.id === it.productId)) ||
+          (it.sku &&
+            prev.products.find((p) => p.sku.trim().toUpperCase() === it.sku!.trim().toUpperCase())) ||
+          prev.products.find((p) => p.name.trim().toLowerCase() === it.name.trim().toLowerCase());
+        if (!matched) {
+          notify(`Produk "${it.name}" tidak ditemukan di Gudang. Samakan SKU/nama terlebih dahulu.`, 'error');
+          return;
+        }
+        if (safeNum(matched.stock) < it.qty) {
+          notify(
+            `Stok "${matched.name}" tidak mencukupi (tersedia ${matched.stock}, diminta ${it.qty}).`,
+            'error'
+          );
+          return;
+        }
+        mappedItems.push({
+          productId: matched.id,
+          name: matched.name,
+          qty: it.qty,
+          price: it.price > 0 ? it.price : safeNum(matched.sellPrice),
+        });
+      }
+
+      setMarketplaceProcessingId(order.orderId);
+      const posRefId = genIdempotencyKey('TRX');
+      const nowIso = new Date().toISOString();
+      const cashierName = prev.activeLogin?.name || adminUsername || 'Kasir';
+      const total = mappedItems.reduce((sum, it) => sum + it.qty * it.price, 0);
+      const payMethodText = order.paymentMethod || '';
+      const methodNorm: Transaction['method'] = /qris/i.test(payMethodText)
+        ? 'QRIS'
+        : /transfer|tf|bank/i.test(payMethodText)
+          ? 'Transfer'
+          : 'Tunai';
+
+      const trx: Transaction = {
+        id: posRefId,
+        date: nowIso,
+        items: mappedItems.map((it) => ({
+          id: it.productId,
+          name: it.name,
+          qty: it.qty,
+          price: it.price,
+        })),
+        total,
+        paid: total,
+        change: 0,
+        method: methodNorm,
+        cashier: cashierName,
+        paymentNote: `Order Marketplace ${order.orderId} (${order.customerName})`,
+        syncStatus: 'pending',
+      };
+
+      const changedIds = mappedItems.map((it) => it.productId);
+      const updatedProducts = prev.products.map((p) => {
+        const hit = mappedItems.filter((it) => it.productId === p.id);
+        if (hit.length === 0) return p;
+        const totalDeduct = hit.reduce((s, it) => s + it.qty, 0);
+        return { ...p, stock: Math.max(0, safeNum(p.stock) - totalDeduct) };
+      });
+
+      const newStockLogs: StockLog[] = mappedItems.map((it) => ({
+        id: genIdempotencyKey('STK'),
+        date: nowIso,
+        productId: it.productId,
+        productName: it.name,
+        type: 'Keluar',
+        qty: it.qty,
+        batch: '-',
+        note: `Order Marketplace ${order.orderId} → ${posRefId}`,
+        user: cashierName,
+        syncStatus: 'pending',
+      }));
+
+      let next: AppState = {
+        ...prev,
+        products: updatedProducts,
+        transactions: [trx, ...prev.transactions],
+        stockLogs: [...newStockLogs, ...prev.stockLogs],
+      };
+      next = applyCashLog(
+        next,
+        'retail',
+        'Masuk',
+        total,
+        posRefId,
+        `Marketplace ${order.orderId} (${order.customerName})`
+      );
+      next = appendAudit(
+        next,
+        'Order Marketplace → POS',
+        posRefId,
+        `${order.orderId} · ${order.customerName} · ${formatRp(total)}`,
+        role
+      );
+      stateRef.current = next;
+      setState(next);
+      void saveStoredState(next);
+      emitLiveDelta(
+        'marketplace-order',
+        `Order ${order.orderId} → ${posRefId}`,
+        {
+          products: updatedProducts.filter((p) => changedIds.includes(p.id)),
+          transactions: [trx],
+          stockLogs: newStockLogs,
+          cashLogs: next.cashLogs.slice(0, 1),
+          auditLogs: next.auditLogs.slice(0, 1),
+        },
+        { flags: { changedProductIds: changedIds } }
+      );
+
+      // Update status_order = SELESAI & pos_ref_id on Google Sheets Order_Marketplace
+      const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
+      let remoteUpdated = false;
+      if (targetUrl && navigator.onLine) {
+        try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (adminTokenRef.current) headers.Authorization = `Bearer ${adminTokenRef.current}`;
+          const res = await fetch('/api/cloud/marketplace-complete', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              url: targetUrl,
+              syncToken: tenantRef.current.apiToken || undefined,
+              tenantId: tenantRef.current.tenantId,
+              orderId: order.orderId,
+              posRefId,
+              processedBy: cashierName,
+              statusOrder: 'SELESAI',
+            }),
+          });
+          const json = (await res.json().catch(() => ({}))) as { ok?: boolean; errorCode?: string; error?: string };
+          if (json.ok) {
+            remoteUpdated = true;
+          } else if (json.errorCode === 'TENANT_MISMATCH') {
+            setTenantMismatchError(json.error || 'TENANT_MISMATCH');
+          }
+        } catch {
+          // Will fall back to tenant-isolated outbox queue below
+        }
+      }
+
+      if (!remoteUpdated && targetUrl) {
+        await enqueueOutboxItem({
+          id: genIdempotencyKey('OBX'),
+          tenantId: tenantRef.current.tenantId,
+          endpointUrl: targetUrl,
+          action: 'upsertBatch',
+          payload: {
+            sheet: 'Order_Marketplace',
+            keyField: 'order_id',
+            rows: [
+              {
+                order_id: order.orderId,
+                status_order: 'SELESAI',
+                pos_ref_id: posRefId,
+                processed_by: cashierName,
+                processed_at: nowIso,
+              },
+            ],
+          },
+        });
+      }
+
+      setMarketplaceOrders((list) =>
+        list.map((o) =>
+          o.orderId === order.orderId
+            ? {
+                ...o,
+                statusOrder: 'SELESAI',
+                posRefId,
+                processedBy: cashierName,
+                processedAt: nowIso,
+              }
+            : o
+        )
+      );
+      setMarketplaceProcessingId(null);
+      notify(
+        remoteUpdated
+          ? `Pesanan ${order.orderId} diproses ke POS (${posRefId}), stok dipotong & status SELESAI di Sheets.`
+          : `Pesanan ${order.orderId} masuk POS (${posRefId}) & stok dipotong. Pembaruan Sheets masuk antrean outbox.`,
+        'success'
+      );
+    },
+    [readOnly, adminUsername, role, emitLiveDelta, notify]
+  );
 
   // Domain mutation handlers
   const handleCheckout = (payload: {
@@ -2375,8 +2729,8 @@ export default function App() {
     );
 
     const receiptText = [
-      'STRUK PENJUALAN KDKMP GINTANGAN',
-      'Blimbingsari, Banyuwangi',
+      `STRUK PENJUALAN ${tenantRef.current.coopName.toUpperCase()}`,
+      ...(tenantRef.current.coopAddress ? [tenantRef.current.coopAddress] : []),
       `ID    : ${id}`,
       `Waktu : ${getCurrentWIBText()}`,
       `Kasir : ${payload.cashier}`,
@@ -3270,7 +3624,7 @@ export default function App() {
           timestampText: targetReq.targetDate
             ? `${formatFullDateId(targetReq.targetDate)} · Koreksi Admin`
             : getCurrentWIBText(),
-          location: 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+          location: tenantRef.current.coopAddress || tenantRef.current.coopName,
           lat: null,
           lng: null,
           alamat: 'Koreksi / Susulan disetujui Admin',
@@ -4379,7 +4733,7 @@ export default function App() {
       status: 'Masuk',
       timestampISO: shift.openedAt,
       timestampText: shift.photoTimestamp || formatDateTimeID(shift.openedAt),
-      location: shift.alamat || 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      location: shift.alamat || tenantRef.current.coopAddress || tenantRef.current.coopName,
       lat: shift.lat ?? null,
       lng: shift.lng ?? null,
       alamat: shift.alamat || '',
@@ -4413,7 +4767,7 @@ export default function App() {
       status: 'Pulang',
       timestampISO: closeIso,
       timestampText: formatDateTimeID(closeIso),
-      location: 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      location: tenantRef.current.coopAddress || tenantRef.current.coopName,
       lat: null,
       lng: null,
       alamat: '',
@@ -4871,7 +5225,7 @@ export default function App() {
   const handleExportJson = () => {
     triggerDownloadBlob(
       new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }),
-      `KDKMP_Gintangan_${getWibDateKey()}.json`
+      `${cleanFileName(tenantRef.current.coopName || 'KDKMP_Digital')}_${getWibDateKey()}.json`
     );
     notify('Backup JSON berhasil diunduh.');
   };
@@ -5466,11 +5820,11 @@ export default function App() {
       <div className="min-h-dvh flex items-center justify-center bg-[#f6f6f7] p-6">
         <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 flex flex-col items-center gap-3 text-sm font-medium text-slate-600">
           <img
-            src="/icons/icon-192x192.png"
-            alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
+            src={tenant.logoUrl || '/icons/icon-192x192.png'}
+            alt={`Logo ${tenant.coopName}`}
             className="w-14 h-14 rounded-full object-contain bg-white ring-1 ring-slate-200"
           />
-          <span>Memuat data KDKMP Gintangan...</span>
+          <span>Memuat data {tenant.coopName}...</span>
         </div>
       </div>
     );
@@ -5612,13 +5966,13 @@ export default function App() {
       >
         <div className="flex items-center gap-3 px-4 h-16 border-b border-slate-100 shrink-0">
           <img
-            src="/icons/icon-192x192.png"
-            alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
+            src={tenant.logoUrl || '/icons/icon-192x192.png'}
+            alt={`Logo ${tenant.coopName}`}
             className="w-9 h-9 rounded-full object-contain bg-white ring-1 ring-slate-200 shrink-0"
           />
           <div className="min-w-0">
-            <h1 className="text-sm font-bold text-slate-900 truncate leading-tight">KDKMP Gintangan</h1>
-            <p className="text-xs text-slate-500 truncate">Blimbingsari, Banyuwangi</p>
+            <h1 className="text-sm font-bold text-slate-900 truncate leading-tight">{tenant.coopName}</h1>
+            <p className="text-xs text-slate-500 truncate">{tenant.coopAddress || tenant.coopTagline}</p>
           </div>
         </div>
 
@@ -5844,8 +6198,8 @@ export default function App() {
         <header className="md:hidden sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 h-14 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/icons/icon-192x192.png"
-              alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
+              src={tenant.logoUrl || '/icons/icon-192x192.png'}
+              alt={`Logo ${tenant.coopName}`}
               className="w-8 h-8 rounded-full object-contain bg-white ring-1 ring-slate-200 shrink-0"
             />
             <div className="min-w-0 leading-tight">
@@ -6086,6 +6440,14 @@ export default function App() {
               }
               onCheckout={handleCheckout}
               onNotify={notify}
+              marketplaceOrders={marketplaceOrders}
+              marketplaceConnected={Boolean((gasConfig.url || tenant.gasWebAppUrl).trim())}
+              marketplaceLoading={marketplaceLoading}
+              marketplaceTenantMismatch={tenantMismatchError}
+              marketplaceProcessingId={marketplaceProcessingId}
+              onRefreshMarketplaceOrders={handleRefreshMarketplaceOrders}
+              onProcessMarketplaceOrder={handleProcessMarketplaceOrder}
+              onOpenCloudSettings={isAdminAuthenticated ? () => setCloudModalOpen(true) : undefined}
             />
           )}
           {activeTab === 'simpan-pinjam' && permissions.allowedTabs.includes('simpan-pinjam') && (
@@ -6167,6 +6529,14 @@ export default function App() {
               onOpenPhoto={(src, title) => setPhotoPreview({ src, title })}
               onPrintBA={handlePrintStockOpnameBA}
               onNotify={notify}
+              marketplaceOrders={marketplaceOrders}
+              marketplaceConnected={Boolean((gasConfig.url || tenant.gasWebAppUrl).trim())}
+              marketplaceLoading={marketplaceLoading}
+              marketplaceTenantMismatch={tenantMismatchError}
+              marketplaceProcessingId={marketplaceProcessingId}
+              onRefreshMarketplaceOrders={handleRefreshMarketplaceOrders}
+              onProcessMarketplaceOrder={handleProcessMarketplaceOrder}
+              onOpenCloudSettings={isAdminAuthenticated ? () => setCloudModalOpen(true) : undefined}
             />
           )}
           {activeTab === 'sarpras' && permissions.allowedTabs.includes('sarpras') && (
@@ -6551,16 +6921,21 @@ export default function App() {
         <CloudSyncModal
           open={cloudModalOpen}
           config={gasConfig}
+          tenant={tenant}
           isAdmin={isAdminAuthenticated}
           centralSource={centralGasSource}
           hasServerToken={hasServerGasToken}
           pendingCount={pendingSyncCount}
           syncing={syncing}
           pulling={pulling}
+          tenantMismatchError={tenantMismatchError}
           onClose={() => setCloudModalOpen(false)}
           onSaveUrl={handleSaveGasUrl}
           onSyncNow={handleSyncNow}
           onPullLive={handlePullLive}
+          onActivateTenant={handleActivateTenant}
+          onResetToDemo={handleResetToDemo}
+          onClearTenantMismatch={() => setTenantMismatchError(null)}
           onOpenLegacyImport={() => setLegacyImportOpen(true)}
           onNotify={notify}
         />

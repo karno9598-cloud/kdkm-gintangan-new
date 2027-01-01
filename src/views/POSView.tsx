@@ -8,11 +8,13 @@ import {
   Plus,
   ScanText,
   Search,
+  ShoppingBag,
   Trash2,
 } from 'lucide-react';
-import type { CartItem, Product, Role, SubsidyRecord, Transaction } from '../types';
+import type { CartItem, MarketplaceOrder, Product, Role, SubsidyRecord, Transaction } from '../types';
 import { formatRp, safeNum } from '../lib/format';
 import { LiveGpsCamera } from '../components/LiveGpsCamera';
+import { MarketplaceOrdersPanel } from '../components/MarketplaceOrdersPanel';
 import { getDailyTransactionSummary, runTransferOcr, type TransferOcrData } from '../lib/reconcile';
 
 interface POSViewProps {
@@ -38,6 +40,14 @@ interface POSViewProps {
     paymentNote?: string;
   }) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
+  marketplaceOrders?: MarketplaceOrder[];
+  marketplaceConnected?: boolean;
+  marketplaceLoading?: boolean;
+  marketplaceTenantMismatch?: string | null;
+  marketplaceProcessingId?: string | null;
+  onRefreshMarketplaceOrders?: () => Promise<void> | void;
+  onProcessMarketplaceOrder?: (order: MarketplaceOrder) => Promise<void> | void;
+  onOpenCloudSettings?: () => void;
 }
 
 export const POSView: React.FC<POSViewProps> = ({
@@ -51,7 +61,16 @@ export const POSView: React.FC<POSViewProps> = ({
   onOpenPriceEditor,
   onCheckout,
   onNotify,
+  marketplaceOrders = [],
+  marketplaceConnected = false,
+  marketplaceLoading = false,
+  marketplaceTenantMismatch = null,
+  marketplaceProcessingId = null,
+  onRefreshMarketplaceOrders,
+  onProcessMarketplaceOrder,
+  onOpenCloudSettings,
 }) => {
+  const [posTab, setPosTab] = useState<'kasir' | 'marketplace'>('kasir');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'Semua' | 'Reguler' | 'Subsidi'>('Semua');
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -366,8 +385,65 @@ export const POSView: React.FC<POSViewProps> = ({
     setAllowMismatchSubmit(false);
   };
 
+  const newMarketplaceCount = useMemo(
+    () => marketplaceOrders.filter((o) => o.statusOrder === 'BARU').length,
+    [marketplaceOrders]
+  );
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <div className="space-y-4">
+      <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => setPosTab('kasir')}
+          className={`min-h-[36px] rounded-lg px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
+            posTab === 'kasir'
+              ? 'bg-slate-900 text-white'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          Kasir POS
+        </button>
+        <button
+          type="button"
+          onClick={() => setPosTab('marketplace')}
+          className={`inline-flex items-center gap-1.5 min-h-[36px] rounded-lg px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
+            posTab === 'marketplace'
+              ? 'bg-emerald-700 text-white'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <ShoppingBag className="w-3.5 h-3.5" />
+          Pesanan Marketplace
+          {newMarketplaceCount > 0 && (
+            <span
+              className={`ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                posTab === 'marketplace'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {newMarketplaceCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {posTab === 'marketplace' ? (
+        <MarketplaceOrdersPanel
+          orders={marketplaceOrders}
+          products={products}
+          connected={marketplaceConnected}
+          loading={marketplaceLoading}
+          tenantMismatchError={marketplaceTenantMismatch}
+          processingOrderId={marketplaceProcessingId}
+          sourceView="pos"
+          onRefresh={() => onRefreshMarketplaceOrders?.()}
+          onProcessOrder={(order) => onProcessMarketplaceOrder?.(order)}
+          onOpenCloudSettings={onOpenCloudSettings}
+        />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <div className="lg:col-span-8 space-y-4">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
           <div className="relative flex-1">
@@ -855,6 +931,8 @@ export const POSView: React.FC<POSViewProps> = ({
           </button>
         </div>
       </form>
+        </div>
+      )}
     </div>
   );
 };

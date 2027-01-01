@@ -9,11 +9,11 @@ export interface GpsGeoInfo {
 }
 
 export const GINTANGAN_PRESET: GpsGeoInfo = {
-  lat: -8.338872,
-  lng: 114.307032,
-  wilayah: 'Blimbingsari, Banyuwangi',
+  lat: -6.200000,
+  lng: 106.816666,
+  wilayah: 'KDKMP Digital',
   negara: 'Indonesia',
-  alamat: 'Jl. Raya Gintangan, Dusun Krajan, Gintangan, Blimbingsari, Banyuwangi 68462',
+  alamat: 'Lokasi Koperasi (atur alamat di Aktivasi Koperasi)',
 };
 
 export function lon2Tile(lon: number, zoom: number): number {
@@ -81,7 +81,7 @@ export async function reverseGeocodeCoords(lat: number, lng: number): Promise<{
   } catch {
     return {
       displayName: 'Alamat tidak tersedia (offline)',
-      wilayah: 'Gintangan, Blimbingsari, Banyuwangi',
+      wilayah: 'Lokasi Koperasi (offline)',
       negara: 'Indonesia',
     };
   } finally {

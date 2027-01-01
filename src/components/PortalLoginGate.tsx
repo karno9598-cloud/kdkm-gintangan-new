@@ -306,7 +306,7 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
     lat: null,
     lng: null,
     alamat: '',
-    wilayah: 'Gintangan, Blimbingsari, Banyuwangi',
+    wilayah: 'KDKMP Digital',
     timestampText: '',
   });
 
@@ -411,7 +411,7 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
       lat: res.lat,
       lng: res.lng,
       alamat: res.alamat,
-      wilayah: res.wilayah || 'Gintangan, Blimbingsari, Banyuwangi',
+      wilayah: res.wilayah || 'KDKMP Digital',
       timestampText: res.timestampText,
     });
     if (!res.photo) {
@@ -529,7 +529,7 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
           timestampText: captureMeta.timestampText || `${nowDateText}, ${nowTimeText}`,
           dateText: nowDateText,
           timeText: nowTimeText,
-          location: captureMeta.wilayah || 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+          location: captureMeta.wilayah || 'KDKMP Digital',
           alamat: captureMeta.alamat,
           lat: captureMeta.lat,
           lng: captureMeta.lng,
@@ -580,12 +580,12 @@ export const PortalLoginGate: React.FC<PortalLoginGateProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/icons/icon-192x192.png"
-              alt="Logo KDKMP Gintangan Blimbingsari, Banyuwangi"
+              alt="Logo KDKMP Digital"
               className="w-10 h-10 rounded-full object-contain bg-white ring-1 ring-slate-200 shrink-0"
             />
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate leading-tight">
-                KDKMP Gintangan Blimbingsari, Banyuwangi
+                KDKMP Digital
               </h1>
               <p className="text-xs text-slate-500 truncate">
                 Portal Kehadiran &amp; Operasional Harian

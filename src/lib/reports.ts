@@ -340,7 +340,7 @@ export function exportAllToExcel(state: AppState): void {
   const execRows = [
     {
       Kategori: 'IDENTITAS UNIT',
-      Indikator: 'Koperasi Desa Merah Putih (KDKMP) Gintangan Blimbingsari',
+      Indikator: 'Koperasi Desa Merah Putih (KDKMP) Digital',
       Nilai_Angka: 1,
       Satuan: 'Cabang',
       Keterangan: `Tanggal Tarik Data: ${formatDateTimeID(new Date().toISOString())}`,
@@ -1115,7 +1115,7 @@ export function exportAllToExcel(state: AppState): void {
 
   XLSX.utils.book_append_sheet(wb, buildStyledSheet(logTerpadu), 'Log_Terpadu');
 
-  XLSX.writeFile(wb, `Laporan_Lengkap_KDKMP_Gintangan_${todayKey}.xlsx`);
+  XLSX.writeFile(wb, `Laporan_Lengkap_KDKMP_Digital_${todayKey}.xlsx`);
 }
 
 export function exportSnapshotToExcel(
@@ -2011,7 +2011,7 @@ export function exportExecutiveReportToExcel(
 
   // Sheet 1: Ringkasan_Eksekutif
   const summaryRows: Array<Record<string, unknown>> = [
-    { Kategori: 'IDENTITAS', Indikator: 'Unit Koperasi', Nilai_Angka: '', Keterangan: 'KDKMP Gintangan Blimbingsari, Banyuwangi' },
+    { Kategori: 'IDENTITAS', Indikator: 'Unit Koperasi', Nilai_Angka: '', Keterangan: 'KDKMP Digital' },
     { Kategori: 'IDENTITAS', Indikator: 'Periode Laporan', Nilai_Angka: '', Keterangan: `${data.period.toUpperCase()} (${data.label}) — ${data.displayRange}` },
     { Kategori: 'IDENTITAS', Indikator: 'Mode Ekspor & Waktu', Nilai_Angka: '', Keterangan: `${modeLabel} · ${formatDateTimeID(new Date().toISOString())}` },
     { Kategori: 'PENJUALAN POS', Indikator: 'Total Omzet POS (Rp)', Nilai_Angka: data.sales.omzetTotal, Keterangan: `${data.sales.txCount} transaksi · ${data.sales.totalUnitsSold} unit terjual` },

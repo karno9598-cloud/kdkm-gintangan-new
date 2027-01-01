@@ -43,10 +43,10 @@ function getWibParts(isoOrDate?: string | null): { date: string; month: string; 
 
 export function getGasCodeV7(): string {
   return [
-    '// KDKMP Gintangan Blimbingsari — Google Apps Script Backend v9.0 (Domain-Themed Sheets, Panduan & Drive Metadata)',
+    '// KDKMP Digital — Google Apps Script Backend v9.0 (Domain-Themed Sheets, Panduan & Drive Metadata)',
     '// Pasang Script Property: SYNC_TOKEN (string rahasia panjang acak)',
-    'const ROOT_FOLDER_NAME = "KDKMP_Gintangan_Data";',
-    'const ROOT_FOLDER_DESC = "Arsip pusat operasional KDKMP Desa Gintangan, Blimbingsari, Banyuwangi. Setiap foto diberi keterangan petugas, tanggal WIB, shift, dan ID transaksi agar mudah dicari.";',
+    'const ROOT_FOLDER_NAME = "KDKMP_Digital_Data";',
+    'const ROOT_FOLDER_DESC = "Arsip pusat operasional KDKMP Digital. Setiap foto diberi keterangan petugas, tanggal WIB, shift, dan ID transaksi agar mudah dicari.";',
     'const ALLOWED_FOLDERS = ["login", "absensi", "jadwal", "karyawan", "subsidi", "sarpras", "kendaraan", "pos", "shift", "terima_barang", "arsip"];',
     'const FOLDER_DESCRIPTIONS_ = {',
     '  login: "Foto selfie GPS Portal Login (Masuk / Pulang / Izin). Struktur: login/YYYY-MM/YYYY-MM-DD/",',
@@ -137,9 +137,9 @@ export function getGasCodeV7(): string {
     '    }',
     '    var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : "status";',
     '    if (action !== "pull") {',
-    '      return jsonOut_({ ok: true, service: "KDKMP_Gintangan_v9.0", time: new Date().toISOString() });',
+    '      return jsonOut_({ ok: true, service: "KDKMP_Digital_v9.0", time: new Date().toISOString() });',
     '    }',
-    '    var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.create("DB_KDKMP_Gintangan");',
+    '    var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.create("DB_KDKMP_Digital");',
     '    var data = {};',
     '    ALL_SHEETS.forEach(function (name) {',
     '      var sh = ss.getSheetByName(name);',
@@ -221,7 +221,7 @@ export function getGasCodeV7(): string {
     '  if (meta.shift) lines.push("Shift: " + String(meta.shift));',
     '  if (meta.ringkasan) lines.push("Keterangan: " + String(meta.ringkasan));',
     '  if (meta.lokasi) lines.push("Lokasi / Alamat: " + String(meta.lokasi));',
-    '  lines.push("Arsip: KDKMP Desa Gintangan, Blimbingsari, Banyuwangi");',
+    '  lines.push("Arsip: KDKMP Digital");',
     '  return lines.join("\\n");',
     '}',
     '',
@@ -486,7 +486,7 @@ export function getGasCodeV7(): string {
     '    };',
     '    var rows = [',
     '      ["KATEGORI MODUL", "INDIKATOR KINERJA PUSAT (KPI)", "NILAI TERHITUNG", "SATUAN", "SUMBER SHEET / KETERANGAN"],',
-    '      ["IDENTITAS CABANG", "KDKMP Gintangan Blimbingsari — Sinkronisasi Terakhir", new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }), "WIB", "Skrip v9.0 · Drive & Spreadsheet Terstruktur"],',
+    '      ["IDENTITAS CABANG", "KDKMP Digital — Sinkronisasi Terakhir", new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }), "WIB", "Skrip v9.0 · Drive & Spreadsheet Terstruktur"],',
     '      ["PENJUALAN POS", "Jumlah Transaksi POS Tercatat", fCount("POS"), "Transaksi", "Sheet POS (Kolom ID)"],',
     '      ["PENJUALAN POS", "Total Omzet Penjualan POS", fSumH("POS", "Total_Belanja_Rp", "I"), "Rp", "Sheet POS (Total_Belanja_Rp)"],',
     '      ["PENJUALAN POS", "Omzet POS Tunai", fSumIfH("POS", "Metode_Bayar", "F", "Tunai", "Total_Belanja_Rp", "I"), "Rp", "Sheet POS (Metode_Bayar = Tunai)"],',
@@ -675,7 +675,7 @@ export function getGasCodeV7(): string {
     '    if (!verifyToken_(d.syncToken)) {',
     '      return jsonOut_({ ok: false, error: "Token sinkronisasi tidak valid." });',
     '    }',
-    '    var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.create("DB_KDKMP_Gintangan");',
+    '    var ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.create("DB_KDKMP_Digital");',
     '    var items = Array.isArray(d.items) ? d.items : [];',
     '    var logRows = [];',
     '    var shiftActivityRows = [];',
@@ -1451,13 +1451,13 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         sumber: emp.name,
         kategori: 'karyawan',
         ringkasan: `${emp.name} (${emp.role}) · ${emp.active === false ? 'Non-Aktif' : 'Aktif'} · ${polaSummary}`,
-        namaFile: idx === 0 ? 'Daftar_Karyawan_KDKMP_Gintangan.csv' : '-',
+        namaFile: idx === 0 ? 'Daftar_Karyawan_KDKMP.csv' : '-',
         detail: empMeta,
         media:
           idx === 0
             ? {
                 folder: 'karyawan',
-                fileName: 'Daftar_Karyawan_KDKMP_Gintangan.csv',
+                fileName: 'Daftar_Karyawan_KDKMP.csv',
                 mimeType: 'text/csv',
                 textContent: rosterCsv,
                 overwrite: true,
@@ -2230,8 +2230,9 @@ export async function pushCloudViaProxy(
   url: string | undefined,
   state: AppState,
   syncToken?: string,
-  adminToken?: string
-): Promise<{ ok: boolean; error?: string; syncedCount?: number }> {
+  adminToken?: string,
+  tenantId?: string
+): Promise<{ ok: boolean; error?: string; errorCode?: string; syncedCount?: number }> {
   const pendingItems = collectPendingItems(state);
   const pendingArchives = state.reportArchives.filter((x) => x.syncStatus === 'pending');
 
@@ -2244,6 +2245,7 @@ export async function pushCloudViaProxy(
   const trimmedUrl = (url || '').trim();
   const urlField = trimmedUrl ? { url: trimmedUrl } : {};
   const tokenField = syncToken ? { syncToken } : {};
+  const tenantField = tenantId ? { tenantId } : {};
 
   const photoItems = pendingItems.filter((it) => it.media?.base64);
   const textItems = pendingItems.filter((it) => !it.media?.base64);
@@ -2261,7 +2263,10 @@ export async function pushCloudViaProxy(
     const body = {
       ...urlField,
       ...tokenField,
-      payload: isLast ? payload : { ...payload, skipSummaryRefresh: true },
+      ...tenantField,
+      payload: isLast
+        ? { ...payload, ...tenantField }
+        : { ...payload, ...tenantField, skipSummaryRefresh: true },
     };
     try {
       const res = await fetch('/api/cloud/push', {
@@ -2269,13 +2274,17 @@ export async function pushCloudViaProxy(
         headers,
         body: JSON.stringify(body),
       });
-      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        errorCode?: string;
+      };
       if (!res.ok || !json.ok) {
         const rawErr = json.error || fallbackError;
         const cleanErr = /aborted|timeout/i.test(rawErr)
           ? 'Koneksi ke Google Apps Script terlalu lama (timeout). Tunggu beberapa detik lalu coba kirim ulang.'
           : rawErr;
-        return { ok: false as const, error: cleanErr };
+        return { ok: false as const, error: cleanErr, errorCode: json.errorCode };
       }
       return { ok: true as const };
     } catch (err) {
@@ -2294,6 +2303,7 @@ export async function pushCloudViaProxy(
       return {
         ok: false,
         syncedCount,
+        errorCode: r.errorCode,
         error: syncedCount > 0 ? `${syncedCount} item terkirim, lalu terhenti: ${r.error}` : r.error,
       };
     }
@@ -2306,6 +2316,7 @@ export async function pushCloudViaProxy(
       return {
         ok: false,
         syncedCount,
+        errorCode: r.errorCode,
         error: syncedCount > 0 ? `${syncedCount} item terkirim, lalu terhenti: ${r.error}` : r.error,
       };
     }
@@ -2321,6 +2332,7 @@ export async function pushCloudViaProxy(
       return {
         ok: false,
         syncedCount,
+        errorCode: r.errorCode,
         error: syncedCount > 0 ? `${syncedCount} item terkirim, lalu terhenti: ${r.error}` : r.error,
       };
     }
@@ -2366,8 +2378,9 @@ export async function pullCloudViaProxy(
   url: string | undefined,
   currentState: AppState,
   syncToken?: string,
-  adminToken?: string
-): Promise<{ ok: boolean; error?: string; nextState?: AppState; pulledAt?: string }> {
+  adminToken?: string,
+  tenantId?: string
+): Promise<{ ok: boolean; error?: string; errorCode?: string; nextState?: AppState; pulledAt?: string }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
   const trimmedUrl = (url || '').trim();
@@ -2378,11 +2391,13 @@ export async function pullCloudViaProxy(
       body: JSON.stringify({
         ...(trimmedUrl ? { url: trimmedUrl } : {}),
         ...(syncToken ? { syncToken } : {}),
+        ...(tenantId ? { tenantId } : {}),
       }),
     });
     const json = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       error?: string;
+      errorCode?: string;
       pulledAt?: string;
       data?: Record<string, Array<Record<string, unknown>>>;
     };
@@ -2391,7 +2406,7 @@ export async function pullCloudViaProxy(
       const cleanErr = /aborted|timeout/i.test(rawErr)
         ? 'Koneksi ke Google Apps Script terlalu lama (timeout). Tunggu beberapa detik lalu coba tarik ulang.'
         : rawErr;
-      return { ok: false, error: cleanErr };
+      return { ok: false, error: cleanErr, errorCode: json.errorCode };
     }
 
     const d = json.data;
@@ -2824,7 +2839,7 @@ export async function pullCloudViaProxy(
         nik: parsedNik,
         kk: parsedKk,
         name: cleanSubCell(r.Nama_Penerima || det.name || r.Sumber) || existing?.name || '-',
-        address: cleanSubCell(r.Alamat || det.address) || existing?.address || 'Desa Gintangan',
+        address: cleanSubCell(r.Alamat || det.address) || existing?.address || '-',
         itemId: cleanSubCell(r.Kode_Barang || det.itemId) || existing?.itemId || 'P002',
         itemName:
           cleanSubCell(r.Nama_Barang || det.itemName) || existing?.itemName || cleanSubCell(r.Ringkasan) || 'Subsidi',

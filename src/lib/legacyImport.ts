@@ -872,7 +872,7 @@ export function cleanExcelLocally(params: {
           time: cell(row, [/jam/, /waktu/, /time/]) || '08:00',
           employeeName,
           status,
-          location: cell(row, [/lokasi/, /tempat/]) || 'KDKMP Gintangan',
+          location: cell(row, [/lokasi/, /tempat/]) || 'KDKMP Digital',
           note: cell(row, [/catatan/, /note/, /ket/]),
         };
         break;
@@ -1413,7 +1413,7 @@ export function applyLegacyImportToState(params: {
           status,
           timestampISO: ts,
           timestampText: formatDateTimeID(ts),
-          location: String(r.data.location || 'KDKMP Gintangan'),
+          location: String(r.data.location || 'KDKMP Digital'),
           lat: null,
           lng: null,
           note: [r.data.note, stamp].filter(Boolean).join(' · '),

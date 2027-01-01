@@ -707,7 +707,7 @@ export async function buildGoodsReceiptPdfBlob(
       ? ` (${receipt.lat.toFixed(6)}, ${receipt.lng.toFixed(6)})`
       : '';
   drawText(ops, 'Lokasi GPS', MARGIN + 8, locY + 13.5, { size: 7.5, bold: true, color: [100, 116, 139] });
-  const locLine = wrapPdfText(`${receipt.location || 'KDKMP Gintangan Blimbingsari, Banyuwangi'}${coordText}`, contentW - 104, 8, false, 1)[0];
+  const locLine = wrapPdfText(`${receipt.location || 'KDKMP Digital'}${coordText}`, contentW - 104, 8, false, 1)[0];
   drawText(ops, locLine, MARGIN + 94, locY + 13.5, { size: 8, color: [30, 41, 59] });
 
   y += metaH + 16;

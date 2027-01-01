@@ -629,7 +629,7 @@ export function buildExecutiveReportPdfBlob(
   writer.text(MARGIN_X + 20, writer.y, '(__________________________)', 7.8, false, '0.35 0.42 0.52');
   writer.textRight(MARGIN_X + CONTENT_W - 20, writer.y, '(__________________________)', 7.8, false, '0.35 0.42 0.52');
 
-  return writer.finalize(`KDKMP Gintangan Blimbingsari | Laporan ${data.period} (${data.label}) | ${modeLabel}`);
+  return writer.finalize(`KDKMP Digital | Laporan ${data.period} (${data.label}) | ${modeLabel}`);
 }
 
 export function exportExecutiveReportToPdf(

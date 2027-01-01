@@ -817,7 +817,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
                 type="text"
                 value={form.tempatLahir || ''}
                 onChange={(e) => setField('tempatLahir', e.target.value)}
-                placeholder="Contoh: Banyuwangi"
+                placeholder="Contoh: Nama Kota/Kabupaten"
                 className="w-full min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs focus:bg-white"
               />
             </div>
@@ -975,7 +975,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
                 type="text"
                 value={form.kelurahan || ''}
                 onChange={(e) => setField('kelurahan', e.target.value)}
-                placeholder="Gintangan"
+                placeholder="Nama Desa"
                 className="w-full min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs focus:bg-white"
               />
             </div>
@@ -985,7 +985,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
                 type="text"
                 value={form.kecamatan || ''}
                 onChange={(e) => setField('kecamatan', e.target.value)}
-                placeholder="Blimbingsari"
+                placeholder="Nama Kecamatan"
                 className="w-full min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs focus:bg-white"
               />
             </div>
@@ -996,7 +996,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
                   type="text"
                   value={form.kotaKabupaten || ''}
                   onChange={(e) => setField('kotaKabupaten', e.target.value)}
-                  placeholder="Banyuwangi"
+                  placeholder="Nama Kota/Kab."
                   className="w-full min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs focus:bg-white"
                 />
               </div>

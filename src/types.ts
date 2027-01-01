@@ -635,6 +635,46 @@ export interface GasConfig {
   lastSync: string;
 }
 
+export interface MarketplaceOrderItem {
+  productId?: string;
+  sku?: string;
+  name: string;
+  qty: number;
+  price: number;
+  subtotal?: number;
+  unit?: string;
+}
+
+export type MarketplaceOrderStatus = 'BARU' | 'DIPROSES' | 'SELESAI' | 'BATAL';
+
+export interface MarketplaceOrder {
+  orderId: string;
+  createdAt: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  paymentMethod?: string;
+  items: MarketplaceOrderItem[];
+  total: number;
+  notes?: string;
+  statusOrder: MarketplaceOrderStatus;
+  posRefId?: string;
+  processedBy?: string;
+  processedAt?: string;
+  tenantId?: string;
+}
+
+export interface OutboxItem {
+  id: string;
+  tenantId: string;
+  endpointHash: string;
+  action: 'append' | 'upsertBatch' | 'sync';
+  payload: Record<string, unknown>;
+  createdAt: string;
+  attempts: number;
+  lastError?: string;
+}
+
 export interface ToastMessage {
   id: string;
   message: string;

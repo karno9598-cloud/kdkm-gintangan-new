@@ -291,12 +291,52 @@ const ocrGoodsReceiptSchema = z.object({
 const cloudPushSchema = z.object({
   url: z.string().max(500).optional(),
   syncToken: z.string().max(256).optional(),
+  tenantId: z.string().max(120).optional(),
   payload: z.record(z.string(), z.unknown()),
 });
 
 const cloudPullSchema = z.object({
   url: z.string().max(500).optional(),
   syncToken: z.string().max(256).optional(),
+  tenantId: z.string().max(120).optional(),
+  sheet: z.string().max(80).optional(),
+});
+
+const cloudPingSchema = z.object({
+  url: z.string().min(10).max(500),
+  tenantId: z.string().max(120).optional(),
+});
+
+const cloudInitWorkspaceSchema = z.object({
+  url: z.string().max(500).optional(),
+  syncToken: z.string().max(256).optional(),
+  tenantId: z.string().min(1).max(120),
+  coopName: z.string().max(160).optional(),
+  coopAddress: z.string().max(320).optional(),
+  ownerEmail: z.string().max(180).optional(),
+});
+
+const cloudSaveConfigSchema = z.object({
+  url: z.string().max(500).optional(),
+  syncToken: z.string().max(256).optional(),
+  tenantId: z.string().min(1).max(120),
+  config: z.record(z.string(), z.unknown()),
+});
+
+const cloudMarketplaceOrdersSchema = z.object({
+  url: z.string().max(500).optional(),
+  syncToken: z.string().max(256).optional(),
+  tenantId: z.string().max(120).optional(),
+});
+
+const cloudMarketplaceCompleteSchema = z.object({
+  url: z.string().max(500).optional(),
+  syncToken: z.string().max(256).optional(),
+  tenantId: z.string().max(120).optional(),
+  orderId: z.string().min(1).max(120),
+  posRefId: z.string().min(1).max(120),
+  processedBy: z.string().max(120).optional(),
+  statusOrder: z.enum(['SELESAI', 'DIPROSES', 'BATAL']).default('SELESAI'),
 });
 
 // Auth routes
@@ -1357,7 +1397,7 @@ app.post('/api/import-legacy-ai', requireAdmin, async (req: Request, res: Respon
   }
 
   const systemInstruction = [
-    'Anda adalah asisten data koperasi KDKMP Desa Gintangan (Indonesia) yang sangat teliti dalam merapikan arsip data lama yang berantakan/rancu.',
+    'Anda adalah asisten data koperasi KDKMP Digital (Indonesia) yang sangat teliti dalam merapikan arsip data lama yang berantakan/rancu.',
     'Tugas Anda:',
     '1. Jika category = "auto", tentukan satu detectedCategory paling tepat dari daftar: produk, pos, subsidi, simpin, pinjaman, kas, karyawan, absensi, gudang, sarpras, kendaraan, armada, shift.',
     '2. Rapikan semua variasi format Indonesia: harga seperti "Rp 15.000,-", "15rb", "1,5jt" -> angka bulat murni; tanggal seperti "12/5/25", "12 Mei 26" -> "YYYY-MM-DD"; nomor HP/NIK/KK -> hanya digit (tanpa spasi/tanda kutip); singkatan seperti "lpg", "mnyk", "brs", "klr", "msk", "tnai", "tf" -> bentuk rapi yang jelas.',
@@ -1650,8 +1690,12 @@ app.post('/api/cloud/push', async (req: Request, res: Response) => {
     return;
   }
 
+  const payloadTenantId =
+    parsed.data.tenantId ||
+    (typeof parsed.data.payload.tenantId === 'string' ? parsed.data.payload.tenantId : '');
   const outbound = {
     ...parsed.data.payload,
+    ...(payloadTenantId ? { tenantId: payloadTenantId } : {}),
     ...(resolved.syncToken ? { syncToken: resolved.syncToken } : {}),
   };
 
@@ -1667,7 +1711,13 @@ app.post('/api/cloud/push', async (req: Request, res: Response) => {
       });
       return;
     }
-    let json: { ok?: boolean; error?: string; [k: string]: unknown } = {};
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      [k: string]: unknown;
+    } = {};
     try {
       json = JSON.parse(result.text);
     } catch {
@@ -1678,8 +1728,11 @@ app.post('/api/cloud/push', async (req: Request, res: Response) => {
       return;
     }
     if (!json.ok) {
-      res.status(502).json({
+      const status = json.errorCode === 'TENANT_MISMATCH' ? 409 : 502;
+      res.status(status).json({
         ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
         error: typeof json.error === 'string' ? json.error : 'Apps Script menolak penyimpanan data.',
       });
       return;
@@ -1710,6 +1763,8 @@ app.post('/api/cloud/pull', async (req: Request, res: Response) => {
     const u = validateAppsScriptUrl(resolved.targetUrl);
     u.searchParams.set('action', 'pull');
     u.searchParams.set('t', String(Date.now()));
+    if (parsed.data.tenantId) u.searchParams.set('tenantId', parsed.data.tenantId.trim());
+    if (parsed.data.sheet) u.searchParams.set('sheet', parsed.data.sheet.trim());
     if (resolved.syncToken) u.searchParams.set('token', resolved.syncToken);
 
     const result = await fetchAppsScriptSafe(u.toString(), { method: 'GET' });
@@ -1720,7 +1775,16 @@ app.post('/api/cloud/pull', async (req: Request, res: Response) => {
       });
       return;
     }
-    let json: { ok?: boolean; error?: string; data?: Record<string, unknown>; pulledAt?: string } = {};
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      tenantId?: string;
+      data?: Record<string, unknown>;
+      rows?: Array<Record<string, unknown>>;
+      pulledAt?: string;
+    } = {};
     try {
       json = JSON.parse(result.text);
     } catch {
@@ -1731,13 +1795,358 @@ app.post('/api/cloud/pull', async (req: Request, res: Response) => {
       return;
     }
     if (!json.ok) {
-      res.status(403).json({
+      const status = json.errorCode === 'TENANT_MISMATCH' ? 409 : 403;
+      res.status(status).json({
         ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
         error: typeof json.error === 'string' ? json.error : 'Gagal menarik data dari Apps Script.',
       });
       return;
     }
-    res.json({ ok: true, pulledAt: json.pulledAt, data: json.data || {} });
+    res.json({
+      ok: true,
+      pulledAt: json.pulledAt,
+      tenantId: json.tenantId,
+      data: json.data || {},
+      rows: json.rows,
+    });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+    });
+  }
+});
+
+// Public ping proxy (used by Activation Wizard to verify & lock tenant)
+app.post('/api/cloud/ping', async (req: Request, res: Response) => {
+  const parsed = cloudPingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'URL Web App Google Apps Script tidak valid.' });
+    return;
+  }
+  let targetUrl = '';
+  try {
+    targetUrl = validateAppsScriptUrl(parsed.data.url).toString();
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'URL Apps Script tidak valid.',
+    });
+    return;
+  }
+  try {
+    const u = validateAppsScriptUrl(targetUrl);
+    u.searchParams.set('action', 'ping');
+    u.searchParams.set('t', String(Date.now()));
+    const result = await fetchAppsScriptSafe(u.toString(), { method: 'GET' });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({
+        ok: false,
+        error: `Google Apps Script mengembalikan HTTP ${result.status}.`,
+      });
+      return;
+    }
+    let json: {
+      ok?: boolean;
+      error?: string;
+      service?: string;
+      version?: string;
+      tenantId?: string;
+      coopName?: string;
+      spreadsheetId?: string;
+      driveFolderId?: string;
+      hasApiToken?: boolean;
+      time?: string;
+    } = {};
+    try {
+      json = JSON.parse(result.text);
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: 'Respons Apps Script bukan JSON valid. Pastikan deploy Web App "Siapa saja".',
+      });
+      return;
+    }
+    if (!json.ok) {
+      res.status(502).json({
+        ok: false,
+        error: typeof json.error === 'string' ? json.error : 'Ping Apps Script gagal.',
+      });
+      return;
+    }
+    const requestedTenant = (parsed.data.tenantId || '').trim();
+    const remoteTenant = (json.tenantId || '').trim();
+    if (requestedTenant && remoteTenant && requestedTenant !== remoteTenant) {
+      res.status(409).json({
+        ok: false,
+        errorCode: 'TENANT_MISMATCH',
+        expectedTenantId: remoteTenant,
+        error: `Spreadsheet ini sudah terkunci untuk tenant "${remoteTenant}", bukan "${requestedTenant}".`,
+        remote: json,
+      });
+      return;
+    }
+    res.json({ ok: true, remote: json });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal melakukan ping ke Google Apps Script.',
+    });
+  }
+});
+
+// Admin-only workspace bootstrap (creates Drive Bukti_GPS, Nota_OCR, Laporan_PDF + _config/Katalog_Publik/Order_Marketplace)
+app.post('/api/cloud/init-workspace', requireAdmin, async (req: Request, res: Response) => {
+  const parsed = cloudInitWorkspaceSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Parameter inisialisasi workspace tidak valid.' });
+    return;
+  }
+  const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return;
+  }
+  try {
+    const result = await fetchAppsScriptSafe(resolved.targetUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'initWorkspace',
+        tenantId: parsed.data.tenantId.trim(),
+        coopName: (parsed.data.coopName || '').trim(),
+        coopAddress: (parsed.data.coopAddress || '').trim(),
+        ownerEmail: (parsed.data.ownerEmail || '').trim(),
+        ...(resolved.syncToken ? { syncToken: resolved.syncToken } : {}),
+      }),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({
+        ok: false,
+        error: `Google Apps Script mengembalikan HTTP ${result.status}.`,
+      });
+      return;
+    }
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      [k: string]: unknown;
+    } = {};
+    try {
+      json = JSON.parse(result.text);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Respons initWorkspace bukan JSON valid.' });
+      return;
+    }
+    if (!json.ok) {
+      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 403).json({
+        ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
+        error: typeof json.error === 'string' ? json.error : 'Gagal menginisialisasi workspace Drive.',
+      });
+      return;
+    }
+    res.json({ ok: true, workspace: json });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+    });
+  }
+});
+
+// Admin-only saveConfig proxy (writes tenant profile to _config tab)
+app.post('/api/cloud/save-config', requireAdmin, async (req: Request, res: Response) => {
+  const parsed = cloudSaveConfigSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Parameter konfigurasi tidak valid.' });
+    return;
+  }
+  const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return;
+  }
+  try {
+    const result = await fetchAppsScriptSafe(resolved.targetUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'saveConfig',
+        tenantId: parsed.data.tenantId.trim(),
+        config: parsed.data.config,
+        ...(resolved.syncToken ? { syncToken: resolved.syncToken } : {}),
+      }),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({
+        ok: false,
+        error: `Google Apps Script mengembalikan HTTP ${result.status}.`,
+      });
+      return;
+    }
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      [k: string]: unknown;
+    } = {};
+    try {
+      json = JSON.parse(result.text);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Respons saveConfig bukan JSON valid.' });
+      return;
+    }
+    if (!json.ok) {
+      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 403).json({
+        ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
+        error: typeof json.error === 'string' ? json.error : 'Gagal menyimpan konfigurasi tenant.',
+      });
+      return;
+    }
+    res.json({ ok: true, result: json });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+    });
+  }
+});
+
+// Pull public marketplace orders from Order_Marketplace tab
+app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) => {
+  const parsed = cloudMarketplaceOrdersSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Permintaan daftar pesanan tidak valid.' });
+    return;
+  }
+  const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return;
+  }
+  try {
+    const u = validateAppsScriptUrl(resolved.targetUrl);
+    u.searchParams.set('action', 'pull');
+    u.searchParams.set('sheet', 'Order_Marketplace');
+    u.searchParams.set('t', String(Date.now()));
+    if (parsed.data.tenantId) u.searchParams.set('tenantId', parsed.data.tenantId.trim());
+    if (resolved.syncToken) u.searchParams.set('token', resolved.syncToken);
+
+    const result = await fetchAppsScriptSafe(u.toString(), { method: 'GET' });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({
+        ok: false,
+        error: `Google Apps Script mengembalikan HTTP ${result.status}.`,
+      });
+      return;
+    }
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      rows?: Array<Record<string, unknown>>;
+      data?: Record<string, unknown>;
+      pulledAt?: string;
+    } = {};
+    try {
+      json = JSON.parse(result.text);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Respons Order_Marketplace bukan JSON valid.' });
+      return;
+    }
+    if (!json.ok) {
+      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 403).json({
+        ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
+        error: typeof json.error === 'string' ? json.error : 'Gagal membaca Order_Marketplace.',
+      });
+      return;
+    }
+    const rawRows = Array.isArray(json.rows)
+      ? json.rows
+      : Array.isArray((json.data as Record<string, unknown> | undefined)?.Order_Marketplace)
+        ? ((json.data as Record<string, unknown>).Order_Marketplace as Array<Record<string, unknown>>)
+        : [];
+    res.json({ ok: true, pulledAt: json.pulledAt, rows: rawRows });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+    });
+  }
+});
+
+// Mark a marketplace order as SELESAI (or DIPROSES/BATAL) with pos_ref_id via upsertBatch
+app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) => {
+  const parsed = cloudMarketplaceCompleteSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Parameter update pesanan tidak valid.' });
+    return;
+  }
+  const resolved = resolveCloudTarget(req, parsed.data.url, parsed.data.syncToken);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return;
+  }
+  try {
+    const result = await fetchAppsScriptSafe(resolved.targetUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'upsertBatch',
+        sheet: 'Order_Marketplace',
+        keyField: 'order_id',
+        tenantId: (parsed.data.tenantId || '').trim(),
+        rows: [
+          {
+            order_id: parsed.data.orderId.trim(),
+            status_order: parsed.data.statusOrder,
+            pos_ref_id: parsed.data.posRefId.trim(),
+            processed_by: (parsed.data.processedBy || 'Kasir').trim(),
+            processed_at: new Date().toISOString(),
+          },
+        ],
+        ...(resolved.syncToken ? { syncToken: resolved.syncToken } : {}),
+      }),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      res.status(502).json({
+        ok: false,
+        error: `Google Apps Script mengembalikan HTTP ${result.status}.`,
+      });
+      return;
+    }
+    let json: {
+      ok?: boolean;
+      error?: string;
+      errorCode?: string;
+      expectedTenantId?: string;
+      [k: string]: unknown;
+    } = {};
+    try {
+      json = JSON.parse(result.text);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Respons update pesanan bukan JSON valid.' });
+      return;
+    }
+    if (!json.ok) {
+      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 403).json({
+        ok: false,
+        errorCode: json.errorCode,
+        expectedTenantId: json.expectedTenantId,
+        error: typeof json.error === 'string' ? json.error : 'Gagal memperbarui status pesanan di Sheets.',
+      });
+      return;
+    }
+    res.json({ ok: true, result: json });
   } catch (err) {
     res.status(502).json({
       ok: false,
@@ -1783,12 +2192,7 @@ function sanitizeShiftFormUrl(val: unknown): string {
   }
 }
 
-const DEFAULT_PLAIN_WA_CC_TEXT = [
-  'cc',
-  '@~JUBITA HORNAI✝️🙏',
-  '@~Dandy',
-  '@~Joaquin - BWY',
-].join('\n');
+const DEFAULT_PLAIN_WA_CC_TEXT = ['cc', 'Ketua Pengurus', 'Manager Koperasi'].join('\n');
 
 function sanitizeShiftTextSetting(val: unknown, maxLen = 240): string {
   if (typeof val !== 'string') return '';
@@ -1887,8 +2291,7 @@ function createEmptyLiveSnapshot(): LiveAppSnapshot {
   };
 }
 
-const DEFAULT_SHARED_GAS_URL =
-  'https://script.google.com/macros/s/AKfycbxDIbm7qil1x6uRmMUuVsvLvbNaTkQ4Gy32K2mMeRwaFSolpoOj-zVm-p7o8DXfStHnDg/exec';
+const DEFAULT_SHARED_GAS_URL = '';
 
 function loadLiveStore(): LiveStoreData {
   const fallback: LiveStoreData = {
@@ -4421,7 +4824,7 @@ app.post('/api/reports/ai-analysis', requireAdmin, async (req: Request, res: Res
   }
 
   const systemInstruction = [
-    'Anda adalah konsultan manajemen senior koperasi ritel & simpan pinjam di Indonesia (KDKMP Gintangan Blimbingsari).',
+    'Anda adalah konsultan manajemen senior koperasi ritel & simpan pinjam di Indonesia (KDKMP Digital).',
     'Analisis data operasional periode yang diberikan secara objektif, konkret, rapi, dan berbasis angka nyata dari data (jangan mengarang angka yang tidak ada).',
     'Cakup bidang: Penjualan POS, Keuangan/Kas & Simpan Pinjam, Subsidi, Absensi & SDM, Stok Gudang, Sarpras/Aset, Kendaraan/Armada & BBM, serta Tutup Shift/Audit jika tersedia.',
     'Berikan solusi yang praktis, terukur, realistis untuk operasional koperasi desa, lengkap dengan prioritas (Tinggi/Sedang/Rendah), target waktu, dan dampak.',

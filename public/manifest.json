@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "KDKMP Gintangan Blimbingsari, Banyuwangi",
+  "name": "KDKMP Digital",
   "short_name": "KDKMP",
-  "description": "Aplikasi PWA KDKMP Gintangan Blimbingsari, Banyuwangi.",
+  "description": "Aplikasi PWA Master Template Multi-Koperasi KDKMP Digital.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#FFFFFF",
-  "theme_color": "#C4161C",
+  "theme_color": "#1B5E20",
   "icons": [
     {
       "src": "/icons/icon-72x72.png",

@@ -207,7 +207,7 @@ export function createDefaultState(): AppState {
         servisBerikutnyaKm: 14000,
         servisBerikutnyaTgl: '2027-01-25',
         masaStnk: '2027-05-10',
-        catatan: 'Pengantaran cepat area Desa Gintangan & Blimbingsari',
+        catatan: 'Pengantaran cepat area layanan koperasi',
         foto: '',
         syncStatus: 'synced',
       },

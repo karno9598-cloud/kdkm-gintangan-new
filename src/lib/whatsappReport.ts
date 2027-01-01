@@ -11,14 +11,9 @@ import {
   resolveEmployeeScheduleForDate,
 } from './schedule';
 
-export const DEFAULT_WA_BRANCH_LABEL = 'KDKMP Gintangan Blimbingsari';
-export const DEFAULT_WA_BRANCH_SLUG = 'KDKMP_Gintangan_Blimbingsari';
-export const DEFAULT_WA_CC_TAGS = [
-  'cc',
-  '@~JUBITA HORNAI✝️🙏',
-  '@~Dandy',
-  '@~Joaquin - BWY',
-].join('\n');
+export const DEFAULT_WA_BRANCH_LABEL = 'KDKMP Digital';
+export const DEFAULT_WA_BRANCH_SLUG = 'KDKMP_Digital';
+export const DEFAULT_WA_CC_TAGS = ['cc', 'Ketua Pengurus', 'Manager Koperasi'].join('\n');
 
 /** Format nominal gaya WA: 241000 -> "241.000", 0 -> "-" */
 export function formatWaAmount(value: number | undefined | null, allowZeroAsDash = true): string {

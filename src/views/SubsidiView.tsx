@@ -137,7 +137,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
           nik: rNik,
           kk: rKk.length === 16 ? rKk : '',
           name: rName || 'Penerima Subsidi',
-          address: rAddr || 'Gintangan, Blimbingsari',
+          address: rAddr || '-',
           ktpPhoto: rKtpPhoto,
           kkPhoto: rKkPhoto,
           ktpDriveUrl: rKtpDrive,
@@ -154,7 +154,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
         if (!existing.ktpDriveUrl && rKtpDrive) existing.ktpDriveUrl = rKtpDrive;
         if (!existing.kkDriveUrl && rKkDrive) existing.kkDriveUrl = rKkDrive;
         if ((!existing.name || existing.name === 'Penerima Subsidi') && rName) existing.name = rName;
-        if ((!existing.address || existing.address === 'Desa Gintangan') && rAddr) existing.address = rAddr;
+        if ((!existing.address || existing.address === '-') && rAddr) existing.address = rAddr;
       }
     }
 
@@ -168,7 +168,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
           nik: mNik,
           kk: mKk.length === 16 ? mKk : '',
           name: String(m.name || '').trim() || 'Anggota KDKMP',
-          address: String(m.address || '').trim() || 'Gintangan, Blimbingsari',
+          address: String(m.address || '').trim() || '-',
           ktpPhoto: '',
           kkPhoto: '',
           ktpDriveUrl: '',
@@ -552,7 +552,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
       nik: cleanNik,
       kk: cleanKk,
       name: name.trim(),
-      address: address.trim() || 'Gintangan, Blimbingsari',
+      address: address.trim() || '-',
       qty,
       ktpPhoto,
       kkPhoto,
@@ -1227,7 +1227,7 @@ export const SubsidiView: React.FC<SubsidiViewProps> = ({
                               nik: rNik,
                               kk: rKk.length === 16 ? rKk : '',
                               name: r.name,
-                              address: r.address || 'Gintangan, Blimbingsari',
+                              address: r.address || '-',
                               ktpPhoto: r.ktpPhoto || '',
                               kkPhoto: r.kkPhoto || '',
                               ktpDriveUrl: r.ktpDriveUrl || '',

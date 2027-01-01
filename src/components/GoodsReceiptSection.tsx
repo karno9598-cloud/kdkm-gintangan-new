@@ -192,7 +192,7 @@ export const GoodsReceiptSection: React.FC<GoodsReceiptSectionProps> = ({
   }>({
     lat: GINTANGAN_PRESET.lat,
     lng: GINTANGAN_PRESET.lng,
-    alamat: 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+    alamat: 'KDKMP Digital',
   });
 
   const lastSignalRef = useRef(0);
@@ -225,7 +225,7 @@ export const GoodsReceiptSection: React.FC<GoodsReceiptSectionProps> = ({
     setLastLocation({
       lat: GINTANGAN_PRESET.lat,
       lng: GINTANGAN_PRESET.lng,
-      alamat: 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      alamat: 'KDKMP Digital',
     });
   };
 
@@ -381,7 +381,7 @@ export const GoodsReceiptSection: React.FC<GoodsReceiptSectionProps> = ({
     setLastLocation({
       lat: res.lat ?? GINTANGAN_PRESET.lat,
       lng: res.lng ?? GINTANGAN_PRESET.lng,
-      alamat: res.alamat || 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      alamat: res.alamat || 'KDKMP Digital',
     });
     onNotify(`Foto watermark serah terima #${handoverPhotos.length + 1} ditambahkan.`, 'success');
   };
@@ -628,7 +628,7 @@ export const GoodsReceiptSection: React.FC<GoodsReceiptSectionProps> = ({
       supplier: supplier.trim() || 'Supplier Umum',
       receiverName: receiverName.trim() || activeUserName || 'Petugas Gudang',
       receiverRole: activeUserRole || 'Pramuniaga',
-      location: lastLocation.alamat || 'KDKMP Gintangan Blimbingsari, Banyuwangi',
+      location: lastLocation.alamat || 'KDKMP Digital',
       lat: lastLocation.lat,
       lng: lastLocation.lng,
       items: normalizedItems,
@@ -1029,7 +1029,7 @@ export const GoodsReceiptSection: React.FC<GoodsReceiptSectionProps> = ({
                   required
                   value={supplier}
                   onChange={(e) => setSupplier(e.target.value)}
-                  placeholder="Contoh: Bulog Banyuwangi / PT Sumber Pangan (Supir: Pak Joko)"
+                  placeholder="Contoh: PT Sumber Pangan / Distributor Resmi (Supir: Pak Joko)"
                   className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-red-200 focus:border-red-600"
                 />
               </div>
