@@ -1266,6 +1266,287 @@ app.post('/api/ocr-goods-receipt', async (req: Request, res: Response) => {
   });
 });
 
+// Admin/Manager-only AI cleaner & extractor for messy legacy Excel/CSV & images
+const legacyImportCategoryEnum = z.enum([
+  'auto',
+  'produk',
+  'pos',
+  'subsidi',
+  'simpin',
+  'pinjaman',
+  'kas',
+  'karyawan',
+  'absensi',
+  'gudang',
+  'sarpras',
+  'kendaraan',
+  'armada',
+  'shift',
+]);
+
+const importLegacyAiSchema = z.object({
+  category: legacyImportCategoryEnum.default('auto'),
+  sourceType: z.enum(['excel', 'image']),
+  fileName: z.string().max(160).optional(),
+  sheetName: z.string().max(120).optional(),
+  hint: z.string().max(300).optional(),
+  headers: z.array(z.string().max(140)).max(60).optional(),
+  rows: z.array(z.array(z.string().max(300)).max(60)).max(150).optional(),
+  images: z
+    .array(
+      z.object({
+        imageBase64: z.string().min(32).max(10 * 1024 * 1024),
+        mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).default('image/jpeg'),
+      })
+    )
+    .max(5)
+    .optional(),
+});
+
+const LEGACY_CATEGORY_SPEC = [
+  'produk: { sku, name, category("Reguler"|"Subsidi"), buyPrice(number), sellPrice(number), stock(number), minStock(number), unit, batch, expDate(YYYY-MM-DD) }',
+  'pos: { date(ISO/YYYY-MM-DD), cashier, method("Tunai"|"QRIS"|"Transfer"), itemsText, total(number), paid(number), change(number), note }',
+  'subsidi: { date(ISO/YYYY-MM-DD), name, nik(16 digits max), kk(16 digits max), address, itemName, qty(number), total(number), verifiedBy }',
+  'simpin: { name, nik, kk, phone, address, pokok(number), wajib(number), sukarela(number) }',
+  'pinjaman: { memberName, amount(number), paidAmount(number), tenor(number months), status("Aktif"|"Lunas"), purpose, createdAt(YYYY-MM-DD) }',
+  'kas: { date(ISO/YYYY-MM-DD), book("retail"|"simpin"|"subsidi"), type("Masuk"|"Keluar"), amount(number), refId, note }',
+  'karyawan: { name, role, phone, nik, noKk, alamatKtp, defaultShift, bankName, noRekening, tanggalMulaiKerja(YYYY-MM-DD), active(boolean) }',
+  'absensi: { employeeName, status("Masuk"|"Pulang"|"Izin / Sakit"|"Hadir"), date(YYYY-MM-DD), time(HH:mm), location, note }',
+  'gudang: { date(YYYY-MM-DD), productName, type("Masuk"|"Keluar"|"Rusak"|"Opname"), qty(number), batch, note }',
+  'sarpras: { kode, nama, kategori, jumlah(number), lokasi, kondisi("Baik"|"Perlu Perbaikan"|"Rusak"), tglCekTerakhir(YYYY-MM-DD), catatan }',
+  'armada: { kode, nama, nopol, jenis("Mobil Box / Pick Up"|"Motor Operasional"|"Truk / Angkutan"|"Lainnya"), driverUtama, odometerKm(number), status("Siap Operasional"|"Dalam Perjalanan"|"Servis / Perawatan"|"Rusak"), masaStnk, catatan }',
+  'kendaraan: { vehicleName, nopol, date(YYYY-MM-DD), type("BBM"|"Perawatan"|"Cek Kendaraan"|"Operasional"), driverName, odometerKm(number), fuelType, liters(number), cost(number), workshop, rute, note }',
+  'shift: { date(YYYY-MM-DD), shiftName, closeType("full"|"handover"), cashier, modalAwal(number), tunai(number), nonTunai(number), fisik(number), totalOmsetStruk(number), sisaTokenListrik, alasan, catatanPenting }',
+].join('\n');
+
+app.post('/api/import-legacy-ai', requireAdmin, async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(ocrAttempts, ip, 20, 60 * 1000)) {
+    res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak permintaan pemrosesan AI. Tunggu sebentar lalu coba lagi.',
+    });
+    return;
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      ok: false,
+      error: 'Layanan AI belum aktif di server karena kunci AI belum tersedia. Anda tetap dapat memakai mode Rapikan Lokal (Tanpa AI) untuk file Excel/CSV.',
+    });
+    return;
+  }
+
+  const parsed = importLegacyAiSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      ok: false,
+      error: 'Format data upload tidak valid atau ukuran terlalu besar (maks. 5 gambar atau 150 baris per bagian).',
+    });
+    return;
+  }
+
+  const { category, sourceType, fileName, sheetName, hint, headers, rows, images } = parsed.data;
+  if (sourceType === 'image' && (!images || images.length === 0)) {
+    res.status(400).json({ ok: false, error: 'Pilih minimal 1 gambar/foto data lama untuk dipindai.' });
+    return;
+  }
+  if (sourceType === 'excel' && (!rows || rows.length === 0)) {
+    res.status(400).json({ ok: false, error: 'Tidak ada baris data pada lembar Excel/CSV yang dipilih.' });
+    return;
+  }
+
+  const systemInstruction = [
+    'Anda adalah asisten data koperasi KDKMP Desa Gintangan (Indonesia) yang sangat teliti dalam merapikan arsip data lama yang berantakan/rancu.',
+    'Tugas Anda:',
+    '1. Jika category = "auto", tentukan satu detectedCategory paling tepat dari daftar: produk, pos, subsidi, simpin, pinjaman, kas, karyawan, absensi, gudang, sarpras, kendaraan, armada, shift.',
+    '2. Rapikan semua variasi format Indonesia: harga seperti "Rp 15.000,-", "15rb", "1,5jt" -> angka bulat murni; tanggal seperti "12/5/25", "12 Mei 26" -> "YYYY-MM-DD"; nomor HP/NIK/KK -> hanya digit (tanpa spasi/tanda kutip); singkatan seperti "lpg", "mnyk", "brs", "klr", "msk", "tnai", "tf" -> bentuk rapi yang jelas.',
+    '3. Abaikan baris judul ganda, baris kosong, baris TOTAL/JUMLAH/SUBTOTAL akhir tabel, atau catatan kaki yang bukan data.',
+    '4. Jika ada kolom yang rancu/tidak terbaca/digabung, pindahkan nilai ke field paling masuk akal dan jelaskan singkat di sourceNote serta warnings.',
+    '5. Jangan mengarang angka atau nama yang tidak ada di sumber. Isi "" atau 0 jika benar-benar tidak tercantum.',
+    '6. Format setiap item di records.data harus berupa string JSON objek valid sesuai field target kategori berikut:',
+    LEGACY_CATEGORY_SPEC,
+  ].join('\n');
+
+  const inputBlocks: Array<
+    | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+
+  if (sourceType === 'image' && images) {
+    for (const img of images) {
+      inputBlocks.push({
+        type: 'image',
+        mime_type: img.mimeType,
+        data: img.imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, ''),
+      });
+    }
+  }
+
+  const textParts = [
+    `Mode kategori: ${category === 'auto' ? 'DETEKSI OTOMATIS' : category}`,
+    fileName ? `Nama file: ${fileName}` : '',
+    sheetName ? `Nama sheet: ${sheetName}` : '',
+    hint ? `Catatan Admin: ${hint}` : '',
+  ].filter(Boolean);
+
+  if (sourceType === 'excel') {
+    const compactRows = (rows || []).map((r, idx) => `${idx + 1}: ${JSON.stringify(r)}`).join('\n');
+    textParts.push(
+      `Header asli: ${JSON.stringify(headers || [])}`,
+      `Baris data mentah (${(rows || []).length} baris):\n${compactRows}`
+    );
+  } else {
+    textParts.push(
+      'Baca seluruh tabel/catatan dari semua gambar (bisa tulisan tangan, buku kas, foto layar Excel, nota, atau rekap cetak). Gabungkan baris tanpa menduplikasi jika foto saling beririsan.'
+    );
+  }
+
+  textParts.push(
+    'Kembalikan JSON dengan field: detectedCategory, summary (bahasa Indonesia singkat ramah non-teknis), warnings (array string singkat), dan records (array { confidence: "tinggi"|"sedang"|"perlu_cek", sourceNote: string, dataJson: string }).'
+  );
+
+  inputBlocks.push({ type: 'text', text: textParts.join('\n\n') });
+
+  const responseSchema = {
+    type: 'object',
+    properties: {
+      detectedCategory: {
+        type: 'string',
+        enum: [
+          'produk',
+          'pos',
+          'subsidi',
+          'simpin',
+          'pinjaman',
+          'kas',
+          'karyawan',
+          'absensi',
+          'gudang',
+          'sarpras',
+          'kendaraan',
+          'armada',
+          'shift',
+        ],
+      },
+      summary: { type: 'string' },
+      warnings: { type: 'array', items: { type: 'string' } },
+      records: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            confidence: { type: 'string', enum: ['tinggi', 'sedang', 'perlu_cek'] },
+            sourceNote: { type: 'string' },
+            dataJson: { type: 'string', description: 'JSON object string matching target category fields.' },
+          },
+          required: ['confidence', 'sourceNote', 'dataJson'],
+        },
+      },
+    },
+    required: ['detectedCategory', 'summary', 'warnings', 'records'],
+  };
+
+  let lastError = 'Gagal memproses data dengan AI.';
+  for (let attempt = 0; attempt < OCR_MODELS.length; attempt++) {
+    const model = OCR_MODELS[attempt];
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        store: false,
+        system_instruction: systemInstruction,
+        input: inputBlocks,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        },
+        generation_config: {
+          thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+        },
+      });
+
+      const rawText = interaction.output_text?.trim() || '{}';
+      const aiData = JSON.parse(rawText) as {
+        detectedCategory?: string;
+        summary?: string;
+        warnings?: string[];
+        records?: Array<{ confidence?: string; sourceNote?: string; dataJson?: string }>;
+      };
+
+      const validCategories = new Set([
+        'produk', 'pos', 'subsidi', 'simpin', 'pinjaman', 'kas',
+        'karyawan', 'absensi', 'gudang', 'sarpras', 'kendaraan', 'armada', 'shift',
+      ]);
+      const finalCategory =
+        category !== 'auto'
+          ? category
+          : validCategories.has(String(aiData.detectedCategory || ''))
+            ? String(aiData.detectedCategory)
+            : 'produk';
+
+      const normalizedRecords: Array<{
+        confidence: 'tinggi' | 'sedang' | 'perlu_cek';
+        sourceNote: string;
+        data: Record<string, unknown>;
+      }> = [];
+
+      const cleanStr = (v: unknown, maxLen: number): string =>
+        String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+
+      for (const rec of Array.isArray(aiData.records) ? aiData.records : []) {
+        let obj: Record<string, unknown> = {};
+        if (typeof rec.dataJson === 'string' && rec.dataJson.trim().startsWith('{')) {
+          try {
+            const parsedObj = JSON.parse(rec.dataJson);
+            if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
+              obj = parsedObj as Record<string, unknown>;
+            }
+          } catch {
+            continue;
+          }
+        } else {
+          continue;
+        }
+        const conf =
+          rec.confidence === 'tinggi' || rec.confidence === 'sedang' || rec.confidence === 'perlu_cek'
+            ? rec.confidence
+            : 'sedang';
+        normalizedRecords.push({
+          confidence: conf,
+          sourceNote: cleanStr(rec.sourceNote, 200),
+          data: obj,
+        });
+      }
+
+      res.json({
+        ok: true,
+        model,
+        detectedCategory: finalCategory,
+        summary: cleanStr(aiData.summary, 400) || `Berhasil merapikan ${normalizedRecords.length} baris data.`,
+        warnings: (Array.isArray(aiData.warnings) ? aiData.warnings : [])
+          .map((w) => cleanStr(w, 220))
+          .filter(Boolean)
+          .slice(0, 12),
+        records: normalizedRecords,
+      });
+      return;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Gagal memproses data dengan AI.';
+      if (isTransientAiError(err) && attempt < OCR_MODELS.length - 1) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      break;
+    }
+  }
+
+  res.status(502).json({
+    ok: false,
+    error: `Pemrosesan AI belum berhasil: ${lastError}. Coba ulang atau gunakan mode Rapikan Lokal (Tanpa AI).`,
+  });
+});
+
 // Central single-account Google Apps Script config helper
 function getCentralGasConfig(): { url: string; source: 'env' | 'admin' | 'none' } {
   const savedUrl = (liveStore.sharedGasUrl || '').trim();

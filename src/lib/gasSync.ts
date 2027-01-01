@@ -3216,3 +3216,79 @@ export async function pullCloudViaProxy(
     return { ok: false, error: cleanErr };
   }
 }
+
+export async function archiveLegacyFilesToCloud(params: {
+  url?: string;
+  adminToken: string;
+  actorName: string;
+  categoryLabel: string;
+  files: Array<{
+    fileName: string;
+    mimeType: string;
+    base64: string;
+    description: string;
+  }>;
+}): Promise<{ ok: boolean; uploaded: number; error?: string }> {
+  if (!params.files.length) return { ok: true, uploaded: 0 };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${params.adminToken}`,
+  };
+  const trimmedUrl = (params.url || '').trim();
+  const dp = getWibParts(new Date().toISOString());
+  let uploaded = 0;
+
+  for (let i = 0; i < params.files.length; i++) {
+    const f = params.files[i];
+    const isLast = i === params.files.length - 1;
+    const item = {
+      id: `IMP-FILE-${Date.now().toString(36)}-${i}`.toUpperCase(),
+      tanggal: new Date().toISOString(),
+      tanggalPendek: dp.date,
+      sumber: params.actorName || 'Admin',
+      kategori: 'arsip_import',
+      ringkasan: `[Arsip Import Data Lama] ${params.categoryLabel} · ${f.fileName}`,
+      namaFile: f.fileName,
+      detail: {
+        fileName: f.fileName,
+        categoryLabel: params.categoryLabel,
+        uploadedBy: params.actorName,
+      },
+      media: {
+        folder: 'arsip',
+        subfolder: `import-lama/${dp.month}`,
+        fileName: f.fileName,
+        mimeType: f.mimeType,
+        base64: f.base64,
+        description: f.description,
+      },
+    };
+    try {
+      const res = await fetch('/api/cloud/push', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...(trimmedUrl ? { url: trimmedUrl } : {}),
+          payload: isLast ? { items: [item] } : { items: [item], skipSummaryRefresh: true },
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        return {
+          ok: false,
+          uploaded,
+          error: json.error || `Gagal mengarsipkan file ${f.fileName} ke Google Drive.`,
+        };
+      }
+      uploaded += 1;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const cleanErr = /aborted|timeout/i.test(msg)
+        ? 'Pengarsipan file ke Google Drive terlalu lama (timeout).'
+        : msg || `Gagal mengarsipkan file ${f.fileName} ke Google Drive.`;
+      return { ok: false, uploaded, error: cleanErr };
+    }
+  }
+  return { ok: true, uploaded };
+}
+

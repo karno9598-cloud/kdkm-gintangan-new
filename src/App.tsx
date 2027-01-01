@@ -17,6 +17,7 @@ import {
   PlayCircle,
   ShieldCheck,
   ShoppingCart,
+  Sparkles,
   StopCircle,
   Truck,
   Upload,
@@ -135,6 +136,7 @@ import {
 import { getPositionPermissions, normalizePortalPosition } from './lib/permissions';
 import { AdminAuthModal, type AuthModalMode } from './components/AdminAuthModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
+import { LegacyImportModal } from './components/LegacyImportModal';
 import { LiveMonitorModal } from './components/LiveMonitorModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import { PhotoModal } from './components/PhotoModal';
@@ -329,6 +331,7 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(null);
 
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [legacyImportOpen, setLegacyImportOpen] = useState(false);
   const [sidebarToolsOpen, setSidebarToolsOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [centralGasSource, setCentralGasSource] = useState<'env' | 'admin' | 'none'>('none');
@@ -423,6 +426,7 @@ export default function App() {
       void saveStoredState(nextState);
       setActiveTab('dashboard');
       setLiveMonitorOpen(false);
+      setLegacyImportOpen(false);
       setPortalDefaultMode(options?.presetCheckOut ? 'Pulang' : 'Masuk');
       if (prevLogin?.name) {
         setPortalDefaultName(prevLogin.name);
@@ -1632,6 +1636,7 @@ export default function App() {
     if (!isAdminAuthenticated) {
       setLiveMonitorOpen(false);
       setCloudModalOpen(false);
+      setLegacyImportOpen(false);
       setAbsensiSubTab((prev) => (prev === 'gps' ? 'jadwal' : prev));
     }
   }, [isAdminAuthenticated]);
@@ -5983,6 +5988,15 @@ export default function App() {
                 >
                   {pendingSyncCount > 0 ? `${pendingSyncCount} pending Cloud` : 'Cloud tersinkron'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setLegacyImportOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-950 hover:bg-amber-100 whitespace-nowrap transition-colors"
+                  title="Upload & rapikan data lama (Excel/CSV/Gambar) dengan AI — khusus Admin/Manager"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-red-700" />
+                  Import Data Lama
+                </button>
               </>
             ) : (
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 whitespace-nowrap">
@@ -6466,6 +6480,17 @@ export default function App() {
                       />
                     </label>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setLegacyImportOpen(true);
+                    }}
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-950"
+                  >
+                    <Sparkles className="w-4 h-4 text-red-700" />
+                    Import Data Lama (Excel / Gambar)
+                  </button>
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
                       type="button"
@@ -6536,6 +6561,30 @@ export default function App() {
           onSaveUrl={handleSaveGasUrl}
           onSyncNow={handleSyncNow}
           onPullLive={handlePullLive}
+          onOpenLegacyImport={() => setLegacyImportOpen(true)}
+          onNotify={notify}
+        />
+      )}
+
+      {isAdminAuthenticated && (
+        <LegacyImportModal
+          open={legacyImportOpen}
+          isAdmin={isAdminAuthenticated}
+          adminToken={adminToken}
+          actorName={state.activeLogin?.name || adminUsername || 'Admin'}
+          gasUrl={gasConfig.url}
+          state={state}
+          onClose={() => setLegacyImportOpen(false)}
+          onCommitImport={(nextState, delta, summaryMsg) => {
+            stateRef.current = nextState;
+            setState(nextState);
+            void saveStoredState(nextState);
+            emitLiveDelta('legacy-import', '', delta);
+            notify(summaryMsg, 'success');
+          }}
+          onTriggerCloudSync={async () => {
+            await handleSyncNow(gasConfig.url, '');
+          }}
           onNotify={notify}
         />
       )}

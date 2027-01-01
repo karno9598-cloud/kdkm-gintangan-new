@@ -8,6 +8,7 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { Modal } from './Modal';
@@ -28,6 +29,7 @@ interface CloudSyncModalProps {
   onSaveUrl: (url: string) => Promise<void> | void;
   onSyncNow: (url: string, syncToken: string) => Promise<void>;
   onPullLive: (url: string, syncToken: string) => Promise<void>;
+  onOpenLegacyImport?: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -44,6 +46,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   onSaveUrl,
   onSyncNow,
   onPullLive,
+  onOpenLegacyImport,
   onNotify,
 }) => {
   const [url, setUrl] = useState(config.url);
@@ -187,6 +190,20 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             {pulling ? 'Menarik Data Pusat...' : 'Tarik Data Live dari Sheets'}
           </button>
         </div>
+
+        {isAdmin && onOpenLegacyImport && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenLegacyImport();
+            }}
+            className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100 transition-colors"
+          >
+            <Sparkles className="w-4 h-4 text-red-700" />
+            Import Data Lama (Excel / CSV / Gambar) dengan AI
+          </button>
+        )}
 
         {/* Pengaturan Koneksi — Khusus Admin */}
         {isAdmin ? (

@@ -19,7 +19,12 @@
 
 ## B. Riwayat Pembaruan Terbaru
 
-### Terbaru · Simulasi Menyeluruh, Sinkronisasi STB/Faktur & Perlindungan Timeout
+### Terbaru · Import Data Lama (Excel/CSV & Gambar) Khusus Admin/Manager + Simulasi Massal
+- **Wizard 3 Langkah Import Data Lama:** Khusus **Admin / Manager** (tersembunyi & terlindungi di tampilan maupun server) untuk mengunggah file **Excel/CSV** berantakan maupun **1–5 foto** buku/catatan/tabel lama, otomatis dirapikan oleh **AI di server** atau **mode lokal tanpa AI** untuk seluruh **13 kategori** aplikasi, lalu disinkronkan ke aplikasi, **Google Spreadsheet**, dan arsip file asli di **Google Drive** (`arsip/import-lama/`).
+- **Hardening Hasil Simulasi 100 Jenis Excel & 1.000 Data Gambar:** Perbaikan parsing angka/tanggal Indonesia (`2.5jt`, `(50.000)`, `Rp 12.500 /pcs`, `12-Des-25`, penolakan tanggal mustahil `31/02/2026`), urutan deteksi kategori otomatis (`Absensi`, `Karyawan`, `Subsidi`, `Buku Kas`), dukungan alias kolom singkat (`Nm Brg`, `Inventaris`, `Warga/Tabung`), pemindaian judul tabel hingga 20 baris & 80 kolom, penolakan file Excel rusak, batas ukuran aman **12 MB/file**, serta deteksi **duplikat di dalam satu file maupun satu kumpulan foto**.
+- **Perluasan Kapasitas Arsip Lokal:** Batas simpan impor ditingkatkan (POS **5.000**, Shift **2.000**, Subsidi/Kas/Absensi/Mutasi/Log Kendaraan **3.000**) lengkap dengan peringatan otomatis jika batas lokal tercapai.
+
+### Sebelumnya · Simulasi Menyeluruh, Sinkronisasi STB/Faktur & Perlindungan Timeout
 - **Dokumen Terima Barang (STB/Faktur) ke Cloud:** Pengiriman otomatis ke sheet baru **`Terima_Barang_STB`** dan folder Google Drive **`terima_barang/`** lengkap dengan pemulihan saat tarik data dari Sheets.
 - **Pemulihan Mutasi Gudang & Akurasi KPI:** Tarik data dari Sheets kini turut memulihkan riwayat mutasi **`Gudang`**, serta perbaikan kolom referensi KPI **Permintaan Admin** pada **`Ringkasan_Eksekutif`**.
 - **Anti-Timeout & Pesan Jelas:** Pengiriman Cloud Sync otomatis memecah antrean foto dan batch teks kecil dengan melewati hitung ulang ringkasan di batch tengah (`skipSummaryRefresh`), ditambah batas waktu lebih longgar dan pesan bahasa Indonesia jika koneksi/OCR melebihi batas waktu.
