@@ -11,6 +11,7 @@ import type {
   LoginLog,
   Member,
   Product,
+  RdkkRecipient,
   ReportArchive,
   SarprasItem,
   ShiftRecord,
@@ -58,6 +59,7 @@ export interface LivePublishFlags {
   deletedEmployeeId?: string;
   deletedArchiveId?: string;
   deletedRequestId?: string;
+  deletedRdkkId?: string;
 }
 
 export interface LiveServerEnvelope {
@@ -75,6 +77,7 @@ export interface LiveServerEnvelope {
   deletedEmployeeIds?: string[];
   deletedArchiveIds?: string[];
   deletedRequestIds?: string[];
+  deletedRdkkIds?: string[];
   state?: Partial<AppState>;
   delta?: Partial<AppState>;
   onlineUsers?: LiveOnlineUser[];
@@ -246,6 +249,7 @@ export function mergeRemoteIntoLocalState(
     deletedEmployeeIds?: string[];
     deletedArchiveIds?: string[];
     deletedRequestIds?: string[];
+    deletedRdkkIds?: string[];
     isReset?: boolean;
   } = {}
 ): AppState {
@@ -314,6 +318,18 @@ export function mergeRemoteIntoLocalState(
       remote.subsidyRecords,
       (x) => x.id,
       { sortNewest: true, maxItems: 2000 }
+    );
+  }
+
+  if (
+    Array.isArray(remote.rdkkRecipients) ||
+    (options.deletedRdkkIds && options.deletedRdkkIds.length > 0)
+  ) {
+    next.rdkkRecipients = mergeLists<RdkkRecipient>(
+      localState.rdkkRecipients || [],
+      remote.rdkkRecipients,
+      (x) => x.id || x.nik,
+      { tombstones: options.deletedRdkkIds, maxItems: 5000 }
     );
   }
 
@@ -482,6 +498,7 @@ export function buildPendingLivePayload(state: AppState): Partial<AppState> {
     loans: state.loans.filter((x) => x.syncStatus === 'pending'),
     transactions: state.transactions.filter((x) => x.syncStatus === 'pending'),
     subsidyRecords: state.subsidyRecords.filter((x) => x.syncStatus === 'pending'),
+    rdkkRecipients: (state.rdkkRecipients || []).filter((x) => x.syncStatus === 'pending'),
     employees: state.employees.filter((x) => x.syncStatus === 'pending'),
     attendance: state.attendance.filter((x) => x.syncStatus === 'pending'),
     stockLogs: state.stockLogs.filter((x) => x.syncStatus === 'pending'),
@@ -504,6 +521,7 @@ export function hasPendingItemsForLive(state: AppState): boolean {
   return (
     state.employees.some((x) => x.syncStatus === 'pending') ||
     (state.adminRequests || []).some((x) => x.syncStatus === 'pending') ||
+    (state.rdkkRecipients || []).some((x) => x.syncStatus === 'pending') ||
     state.transactions.some((x) => x.syncStatus === 'pending') ||
     state.subsidyRecords.some((x) => x.syncStatus === 'pending') ||
     state.attendance.some((x) => x.syncStatus === 'pending') ||

@@ -85,6 +85,66 @@ export function createDefaultState(): AppState {
         expDate: '2027-01-05',
         syncStatus: 'synced',
       },
+      {
+        id: 'P006',
+        sku: 'PPK-UREA-50',
+        name: 'Pupuk Urea Bersubsidi 50kg',
+        category: 'Subsidi',
+        buyPrice: 105000,
+        sellPrice: 112500,
+        stock: 40,
+        inTransit: 20,
+        minStock: 10,
+        unit: 'Sak',
+        batch: 'LOT-UREA-2701',
+        expDate: '2028-12-31',
+        syncStatus: 'synced',
+      },
+      {
+        id: 'P007',
+        sku: 'PPK-NPK-50',
+        name: 'Pupuk NPK Phonska Bersubsidi 50kg',
+        category: 'Subsidi',
+        buyPrice: 107500,
+        sellPrice: 115000,
+        stock: 35,
+        inTransit: 20,
+        minStock: 10,
+        unit: 'Sak',
+        batch: 'LOT-NPK-2701',
+        expDate: '2028-12-31',
+        syncStatus: 'synced',
+      },
+      {
+        id: 'P008',
+        sku: 'PPK-NPKK-50',
+        name: 'Pupuk NPK Formula Khusus 50kg',
+        category: 'Subsidi',
+        buyPrice: 155000,
+        sellPrice: 165000,
+        stock: 15,
+        inTransit: 0,
+        minStock: 5,
+        unit: 'Sak',
+        batch: 'LOT-NPKK-2701',
+        expDate: '2028-12-31',
+        syncStatus: 'synced',
+      },
+      {
+        id: 'P009',
+        sku: 'PPK-ORG-40',
+        name: 'Pupuk Organik Petroganik 40kg',
+        category: 'Subsidi',
+        buyPrice: 28000,
+        sellPrice: 32000,
+        stock: 25,
+        inTransit: 0,
+        minStock: 5,
+        unit: 'Sak',
+        batch: 'LOT-ORG-2701',
+        expDate: '2028-12-31',
+        syncStatus: 'synced',
+      },
     ],
     members: [
       {
@@ -121,6 +181,7 @@ export function createDefaultState(): AppState {
     loans: [],
     transactions: [],
     subsidyRecords: [],
+    rdkkRecipients: [],
     employees: [
       {
         id: 'EMP-MGR-01',
@@ -248,11 +309,28 @@ export function normalizeState(raw: unknown): AppState {
             subsidi: Number.isFinite(Number(r.cashBooks.subsidi)) ? Number(r.cashBooks.subsidi) : base.cashBooks.subsidi,
           }
         : base.cashBooks,
-    products: Array.isArray(r.products) && r.products.length > 0 ? r.products : base.products,
+    products: (() => {
+      const rawProducts =
+        Array.isArray(r.products) && r.products.length > 0 ? r.products : base.products;
+      const hasFertilizer = rawProducts.some((p) =>
+        /\b(pupuk|urea|phonska|npk|organik|petroganik|za)\b/i.test(
+          `${p?.name || ''} ${p?.sku || ''}`
+        )
+      );
+      if (hasFertilizer) return rawProducts;
+      const existingIds = new Set(rawProducts.map((p) => p?.id));
+      const starterFertilizers = base.products.filter(
+        (p) =>
+          /\b(pupuk|urea|phonska|npk|organik|petroganik)\b/i.test(p.name) &&
+          !existingIds.has(p.id)
+      );
+      return [...rawProducts, ...starterFertilizers];
+    })(),
     members: Array.isArray(r.members) && r.members.length > 0 ? r.members : base.members,
     loans: Array.isArray(r.loans) ? r.loans : [],
     transactions: Array.isArray(r.transactions) ? r.transactions : [],
     subsidyRecords: Array.isArray(r.subsidyRecords) ? r.subsidyRecords : [],
+    rdkkRecipients: Array.isArray(r.rdkkRecipients) ? r.rdkkRecipients : [],
     employees: (() => {
       const rawEmps = Array.isArray(r.employees) && r.employees.length > 0 ? r.employees : null;
       const legacyIds = new Set(['E001', 'E002', 'E003', 'E004', 'E005', 'E006', 'E007']);

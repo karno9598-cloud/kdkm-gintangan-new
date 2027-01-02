@@ -563,21 +563,26 @@ export function exportAllToExcel(state: AppState): void {
     buildStyledSheet(
       state.subsidyRecords.map((r) => {
         const dp = getWibDateParts(r.date);
+        const isIpubers = r.programType === 'ipubers';
         return {
           ID: r.id,
+          Program: isIpubers ? 'i-Pubers Pupuk' : 'Subsidi Umum',
           Tanggal: dp.date,
           Bulan: r.monthKey || dp.month,
           Waktu_WIB: formatDateTimeID(r.date),
           NIK: r.nik || '-',
           No_KK: r.kk || '-',
           Nama_Penerima: r.name,
+          Kelompok_Tani: r.kelompokTani || '-',
           Alamat: r.address,
           Kode_Barang: r.itemId,
           Nama_Barang: r.itemName,
           Qty: safeNum(r.qty),
+          Berat_Kg: isIpubers ? safeNum(r.qty) * (safeNum(r.unitKg) || 50) : '-',
           Total_Rp: safeNum(r.total),
           Petugas_Verifikasi: r.verifiedBy,
           Link_Foto_KTP: r.ktpDriveUrl || '-',
+          Link_Foto_Selfie: r.selfieDriveUrl || '-',
           Link_Foto_KK: r.kkDriveUrl || '-',
           Status_Sync: r.syncStatus,
         };
@@ -589,6 +594,32 @@ export function exportAllToExcel(state: AppState): void {
     ),
     'Subsidi'
   );
+
+  if ((state.rdkkRecipients || []).length > 0) {
+    XLSX.utils.book_append_sheet(
+      wb,
+      buildStyledSheet(
+        (state.rdkkRecipients || []).map((r) => ({
+          NIK: r.nik,
+          Nama_Petani: r.nama,
+          No_KK: r.noKk || '-',
+          Kelompok_Tani: r.kelompokTani,
+          Gapoktan: r.gapoktan || '-',
+          Desa: r.desa || '-',
+          Kecamatan: r.kecamatan || '-',
+          Komoditas: r.komoditas || '-',
+          Luas_Lahan_Ha: safeNum(r.luasLahanHa, 0),
+          Musim_Tanam: r.musimTanam || '-',
+          Kuota_Urea_Kg: safeNum(r.kuotaUreaKg, 0),
+          Kuota_NPK_Kg: safeNum(r.kuotaNpkKg, 0),
+          Kuota_NPK_Khusus_Kg: safeNum(r.kuotaNpkKhususKg, 0),
+          Kuota_Organik_Kg: safeNum(r.kuotaOrganikKg, 0),
+          Status: r.aktif ? 'Aktif' : 'Non-Aktif',
+        }))
+      ),
+      'eRDKK_Pupuk'
+    );
+  }
 
   XLSX.utils.book_append_sheet(
     wb,
@@ -2343,6 +2374,12 @@ export async function downloadImagesZIP(state: AppState): Promise<number> {
     }
     if (r.kkPhoto && r.kkPhoto.startsWith('data:image')) {
       zip.folder(subFolder)?.file(`KK_${safeName}_KK-${cleanKk}_NIK-${cleanNik}.jpg`, r.kkPhoto.split(',')[1], {
+        base64: true,
+      });
+      count += 1;
+    }
+    if (r.selfiePhoto && r.selfiePhoto.startsWith('data:image')) {
+      zip.folder(subFolder)?.file(`SELFIE_${safeName}_NIK-${cleanNik}.jpg`, r.selfiePhoto.split(',')[1], {
         base64: true,
       });
       count += 1;

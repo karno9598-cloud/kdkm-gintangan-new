@@ -10,6 +10,7 @@ import type {
   LoginLog,
   Member,
   Product,
+  RdkkRecipient,
   ReportArchive,
   SarprasItem,
   ShiftRecord,
@@ -20,6 +21,7 @@ import type {
   VehicleLog,
 } from '../types';
 import { cleanFileName, formatDateTimeID, formatRp, safeNum } from './format';
+import { getOutboxItems, markOutboxAttempt, removeOutboxItem } from './idb';
 import { computeEmployeeDailySyncStatus, formatWorkDaysSummary, getWibDateKey } from './schedule';
 
 function getWibParts(isoOrDate?: string | null): { date: string; month: string; time: string } {
@@ -1211,6 +1213,7 @@ export function countPendingSync(state: AppState): number {
     (state.cashLogs || []).filter((x) => x.syncStatus === 'pending').length +
     state.transactions.filter((x) => x.syncStatus === 'pending').length +
     state.subsidyRecords.filter((x) => x.syncStatus === 'pending').length +
+    (state.rdkkRecipients || []).filter((x) => x.syncStatus === 'pending').length +
     state.attendance.filter((x) => x.syncStatus === 'pending').length +
     state.sarpras.filter((x) => x.syncStatus === 'pending').length +
     state.vehicles.filter((x) => x.syncStatus === 'pending').length +
@@ -1709,6 +1712,7 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
       const masterInfo = citizenMaster.get(cleanNik);
       const knownKtpUrl = r.ktpDriveUrl || masterInfo?.ktpDriveUrl || '';
       const knownKkUrl = r.kkDriveUrl || masterInfo?.kkDriveUrl || '';
+      const knownSelfieUrl = r.selfieDriveUrl || '';
 
       const baseDetail: Record<string, unknown> = {
         id: r.id,
@@ -1724,8 +1728,17 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
         total: r.total,
         verifiedBy: r.verifiedBy,
         folderSub,
+        ...(r.programType ? { programType: r.programType } : {}),
+        ...(r.rdkkId ? { rdkkId: r.rdkkId } : {}),
+        ...(r.kelompokTani ? { kelompokTani: r.kelompokTani } : {}),
+        ...(r.fertilizerType ? { fertilizerType: r.fertilizerType } : {}),
+        ...(r.unitKg !== undefined ? { unitKg: r.unitKg } : {}),
+        ...(r.musimTanam ? { musimTanam: r.musimTanam } : {}),
+        ...(typeof r.lat === 'number' ? { lat: r.lat } : {}),
+        ...(typeof r.lng === 'number' ? { lng: r.lng } : {}),
         ...(knownKtpUrl ? { ktpDriveUrl: knownKtpUrl } : {}),
         ...(knownKkUrl ? { kkDriveUrl: knownKkUrl } : {}),
+        ...(knownSelfieUrl ? { selfieDriveUrl: knownSelfieUrl } : {}),
       };
 
       items.push({
@@ -1811,6 +1824,51 @@ export function collectPendingItems(state: AppState): OutboundItem[] {
           },
         });
       }
+      const hasSelfie = r.selfiePhoto && r.selfiePhoto.startsWith('data:image');
+      const selfieFile = `SELFIE_${safeName}_NIK-${cleanNik}.jpg`;
+      if (hasSelfie && !knownSelfieUrl) {
+        items.push({
+          id: `${r.id}_SELFIE`,
+          tanggal: r.date,
+          tanggalPendek: dp.date,
+          sumber: r.name,
+          kategori: 'subsidi_doc',
+          ringkasan: `Selfie Wajah ${r.name} (NIK ${cleanNik})`,
+          namaFile: selfieFile,
+          detail: {
+            txId: r.id,
+            nik: cleanNik,
+            kk: cleanKk,
+            name: r.name,
+            address: r.address,
+            docKind: 'SELFIE',
+            folderSub,
+          },
+          media: {
+            folder: 'subsidi',
+            subfolder: folderSub,
+            fileName: selfieFile,
+            mimeType: 'image/jpeg',
+            base64: r.selfiePhoto,
+            overwrite: true,
+          },
+        });
+      }
+    });
+  }
+
+  // 8b. Master e-RDKK Pupuk Bersubsidi & Kelompok Tani (RDKK_Pupuk)
+  for (const rdk of (state.rdkkRecipients || []).filter((x) => x.syncStatus === 'pending')) {
+    const dp = getWibParts(rdk.uploadedAt);
+    items.push({
+      id: rdk.id || `RDKK-${rdk.nik}`,
+      tanggal: rdk.uploadedAt || new Date().toISOString(),
+      tanggalPendek: dp.date,
+      sumber: rdk.kelompokTani || rdk.nama,
+      kategori: 'rdkk_pupuk',
+      ringkasan: `[e-RDKK] ${rdk.nama} (${rdk.kelompokTani}) · Urea ${rdk.kuotaUreaKg}kg · NPK ${rdk.kuotaNpkKg}kg`,
+      namaFile: '-',
+      detail: { ...rdk },
     });
   }
 
@@ -2420,14 +2478,14 @@ export async function pullCloudViaProxy(
         sku: String(det.sku || r.SKU || ''),
         name: String(det.name || r.Nama_Barang || '-'),
         category: ((det.category || r.Kategori) === 'Subsidi' ? 'Subsidi' : 'Reguler'),
-        buyPrice: safeNum(det.buyPrice ?? r.Harga_Beli_Rp, 0),
-        sellPrice: safeNum(det.sellPrice ?? r.Harga_Jual_Rp, 0),
-        stock: safeNum(det.stock ?? r.Stok_Tersedia, 0),
-        inTransit: safeNum(det.inTransit ?? r.In_Transit, 0),
+        buyPrice: safeNum(det.buyPrice ?? r.Harga_Beli_Rp ?? r.Harga_Beli, 0),
+        sellPrice: safeNum(det.sellPrice ?? r.Harga_Jual_Rp ?? r.Harga_Jual, 0),
+        stock: safeNum(det.stock ?? r.Stok_Tersedia ?? r.Stok, 0),
+        inTransit: safeNum(det.inTransit ?? r.In_Transit ?? r.Dalam_Perjalanan, 0),
         minStock: safeNum(det.minStock ?? r.Min_Stok, 0),
         unit: String(det.unit || r.Satuan || 'Pcs'),
-        batch: String(det.batch || r.Batch_Lot || '-'),
-        expDate: String(det.expDate || r.Exp_Date || '-'),
+        batch: String(det.batch || r.Batch_Lot || r.Batch || '-'),
+        expDate: String(det.expDate || r.Exp_Date || r.Expired || '-'),
         ...(det.publishToMart !== undefined ? { publishToMart: Boolean(det.publishToMart) } : {}),
         ...(det.martDescription ? { martDescription: String(det.martDescription) } : {}),
         ...(det.martPhotoUrl ? { martPhotoUrl: String(det.martPhotoUrl) } : {}),
@@ -2444,15 +2502,15 @@ export async function pullCloudViaProxy(
       const sav = (det.savings && typeof det.savings === 'object' ? det.savings : {}) as Record<string, unknown>;
       return {
         id: String(det.id || r.ID || ''),
-        name: String(det.name || r.Nama_Anggota || '-'),
+        name: String(det.name || r.Nama_Anggota || r.Nama || '-'),
         nik: cleanCell(det.nik || r.NIK),
-        kk: cleanCell(det.kk || r.No_KK),
+        kk: cleanCell(det.kk || r.No_KK || r.KK),
         phone: cleanCell(det.phone || r.No_HP),
         address: String(det.address || r.Alamat || '-'),
         savings: {
-          pokok: safeNum(sav.pokok ?? r.Simpanan_Pokok_Rp, 0),
-          wajib: safeNum(sav.wajib ?? r.Simpanan_Wajib_Rp, 0),
-          sukarela: safeNum(sav.sukarela ?? r.Simpanan_Sukarela_Rp, 0),
+          pokok: safeNum(sav.pokok ?? r.Simpanan_Pokok_Rp ?? r.Pokok, 0),
+          wajib: safeNum(sav.wajib ?? r.Simpanan_Wajib_Rp ?? r.Wajib, 0),
+          sukarela: safeNum(sav.sukarela ?? r.Simpanan_Sukarela_Rp ?? r.Sukarela, 0),
         },
         syncStatus: 'synced',
       };
@@ -2465,10 +2523,10 @@ export async function pullCloudViaProxy(
       const det = parseDetailJson(r.Detail_JSON);
       return {
         id: String(det.id || r.ID || ''),
-        memberId: String(det.memberId || r.ID_Anggota || ''),
-        amount: safeNum(det.amount ?? r.Plafon_Pinjaman_Rp, 0),
-        paidAmount: safeNum(det.paidAmount ?? r.Sudah_Dibayar_Rp, 0),
-        tenor: safeNum(det.tenor ?? r.Tenor_Bulan, 1),
+        memberId: String(det.memberId || r.ID_Anggota || r.Member_ID || ''),
+        amount: safeNum(det.amount ?? r.Plafon_Pinjaman_Rp ?? r.Plafon, 0),
+        paidAmount: safeNum(det.paidAmount ?? r.Sudah_Dibayar_Rp ?? r.Terbayar, 0),
+        tenor: safeNum(det.tenor ?? r.Tenor_Bulan ?? r.Tenor, 1),
         status: (det.status || r.Status) === 'Lunas' ? 'Lunas' : 'Aktif',
         purpose: String(det.purpose || r.Keperluan || '-'),
         createdAt: det.createdAt ? String(det.createdAt) : r.Tanggal ? String(r.Tanggal) : undefined,
@@ -2481,17 +2539,17 @@ export async function pullCloudViaProxy(
   if (Array.isArray(d.Buku_Kas) && d.Buku_Kas.length > 0) {
     const serverCash: CashLog[] = d.Buku_Kas.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
-      const bookRaw = String(det.book || r.Buku_Kas || 'retail');
+      const bookRaw = String(det.book || r.Buku_Kas || r.Buku || 'retail');
       const book: CashLog['book'] =
         bookRaw === 'simpin' ? 'simpin' : bookRaw === 'subsidi' ? 'subsidi' : 'retail';
       return {
         id: String(det.id || r.ID || ''),
-        date: String(det.date || r.Waktu_WIB || r.Tanggal || new Date().toISOString()),
+        date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || r.Tanggal || new Date().toISOString()),
         book,
-        type: (det.type || r.Arus) === 'Keluar' ? 'Keluar' : 'Masuk',
-        amount: safeNum(det.amount ?? r.Nominal_Rp, 0),
+        type: (det.type || r.Arus || r.Jenis) === 'Keluar' ? 'Keluar' : 'Masuk',
+        amount: safeNum(det.amount ?? r.Nominal_Rp ?? r.Nominal, 0),
         refId: String(det.refId || r.Ref_ID || '-'),
-        note: String(det.note || r.Keterangan || '-'),
+        note: String(det.note || r.Keterangan || r.Catatan || '-'),
         syncStatus: 'synced',
       };
     });
@@ -2501,12 +2559,12 @@ export async function pullCloudViaProxy(
   if (Array.isArray(d.Absensi) && d.Absensi.length > 0) {
     const serverAtt: AttendanceRecord[] = d.Absensi.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
-      const rawLink = r.Link_Drive || r.Link_Media;
+      const rawLink = r.Link_Drive || r.Link_Foto || r.Link_Media;
       return {
         id: String(r.ID || det.id || ''),
         employeeId: String(det.employeeId || 'KDKMP'),
-        employeeName: String(det.employeeName || r.Nama_Karyawan || r.Sumber || '-'),
-        status: ((det.status || r.Jenis_Absensi) as AttendanceRecord['status']) || 'Hadir',
+        employeeName: String(det.employeeName || r.Nama_Karyawan || r.Nama || r.Sumber || '-'),
+        status: ((det.status || r.Jenis_Absensi || r.Status) as AttendanceRecord['status']) || 'Hadir',
         timestampISO: String(det.timestampISO || r.Tanggal_Waktu || r.Waktu_WIB || ''),
         timestampText: String(det.timestampText || r.Waktu_WIB || r.Tanggal_Waktu || '-'),
         location: String(det.location || r.Lokasi || r.Ringkasan || '-'),
@@ -2555,15 +2613,15 @@ export async function pullCloudViaProxy(
         jkRaw === 'Laki-laki' || jkRaw === 'Perempuan' ? jkRaw : '';
       return {
         id,
-        name: String(det.name || r.Nama_Karyawan || r.Sumber || '-'),
-        role: String(det.role || r.Posisi_Jabatan || r.Posisi || 'Kasir'),
+        name: String(det.name || r.Nama_Karyawan || r.Nama || r.Sumber || '-'),
+        role: String(det.role || r.Posisi_Jabatan || r.Jabatan || r.Posisi || 'Kasir'),
         workDays: Array.isArray(det.workDays)
           ? det.workDays.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
           : [1, 2, 3, 4, 5, 6],
         defaultShift: det.defaultShift
           ? String(det.defaultShift)
-          : r.Shift_Utama
-            ? String(r.Shift_Utama)
+          : r.Shift_Utama || r.Shift_Default
+            ? String(r.Shift_Utama || r.Shift_Default)
             : 'Shift Pagi',
         dateOverrides:
           det.dateOverrides && typeof det.dateOverrides === 'object'
@@ -2615,10 +2673,13 @@ export async function pullCloudViaProxy(
           local?.bpjsKetenagakerjaan,
         bpjs: cleanCell(det.bpjs || r.BPJS) || local?.bpjs,
         catatanHr: cleanCell(det.catatanHr || r.Catatan_HR) || local?.catatanHr,
-        active: det.active !== undefined ? det.active !== false : r.Status_Aktif !== 'Non-Aktif',
+        active:
+          det.active !== undefined
+            ? det.active !== false
+            : (r.Status_Aktif || r.Status) !== 'Non-Aktif',
         updatedAt: det.updatedAt
           ? String(det.updatedAt)
-          : String(r.Terakhir_Diperbarui || r.Tanggal_Update || r.Tanggal_Waktu || ''),
+          : String(r.Terakhir_Diperbarui || r.Updated_At || r.Tanggal_Update || r.Tanggal_Waktu || ''),
         syncStatus: 'synced',
       };
     });
@@ -2628,7 +2689,7 @@ export async function pullCloudViaProxy(
   if (Array.isArray(d.Request_Admin) && d.Request_Admin.length > 0) {
     const serverReqs: AdminRequest[] = d.Request_Admin.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
-      const statusRaw = String(det.status || r.Status_Approval || 'Menunggu Admin');
+      const statusRaw = String(det.status || r.Status_Approval || r.Status || 'Menunggu Admin');
       const status: AdminRequest['status'] =
         statusRaw === 'Disetujui'
           ? 'Disetujui'
@@ -2637,13 +2698,13 @@ export async function pullCloudViaProxy(
             : 'Menunggu Admin';
       return {
         id: String(det.id || r.ID || ''),
-        createdAt: String(det.createdAt || r.Waktu_Request || new Date().toISOString()),
+        createdAt: String(det.createdAt || r.Waktu_Request || r.Tanggal_Waktu || new Date().toISOString()),
         requesterName: String(det.requesterName || r.Pemohon || '-'),
         requesterPosition: String(det.requesterPosition || r.Posisi_Pemohon || '-'),
-        requestType: (det.requestType || r.Kategori || 'jadwal') as AdminRequest['requestType'],
-        actionKind: (det.actionKind || r.Jenis_Aksi || 'ubah_jadwal') as AdminRequest['actionKind'],
+        requestType: (det.requestType || r.Kategori || r.Tipe || 'jadwal') as AdminRequest['requestType'],
+        actionKind: (det.actionKind || r.Jenis_Aksi || r.Label_Aksi || 'ubah_jadwal') as AdminRequest['actionKind'],
         targetEmployeeId: det.targetEmployeeId ? String(det.targetEmployeeId) : undefined,
-        targetEmployeeName: String(det.targetEmployeeName || r.Karyawan_Target || '-'),
+        targetEmployeeName: String(det.targetEmployeeName || r.Karyawan_Target || r.Pemohon || '-'),
         targetRole: det.targetRole ? String(det.targetRole) : undefined,
         targetDate: det.targetDate
           ? String(det.targetDate)
@@ -2656,7 +2717,7 @@ export async function pullCloudViaProxy(
           ? det.requestedWorkDays.map(Number)
           : undefined,
         requestedAttendanceStatus: det.requestedAttendanceStatus as AdminRequest['requestedAttendanceStatus'],
-        reason: String(det.reason || r.Alasan || '-'),
+        reason: String(det.reason || r.Alasan || r.Ringkasan || '-'),
         status,
         adminNote: det.adminNote
           ? String(det.adminNote)
@@ -2682,16 +2743,16 @@ export async function pullCloudViaProxy(
   if (Array.isArray(d.POS) && d.POS.length > 0) {
     const serverPos: Transaction[] = d.POS.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
-      const total = safeNum(det.total ?? r.Total_Belanja_Rp, 0);
+      const total = safeNum(det.total ?? r.Total_Belanja_Rp ?? r.Total, 0);
       const driveUrl = r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : undefined;
       return {
         id: String(r.ID || det.id || ''),
         date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || new Date().toISOString()),
         items: Array.isArray(det.items) ? (det.items as Transaction['items']) : [],
         total,
-        paid: safeNum(det.paid ?? r.Nominal_Bayar_Rp, total),
-        change: safeNum(det.change ?? r.Kembalian_Rp, 0),
-        method: ((det.method || r.Metode_Bayar) as Transaction['method']) || 'Tunai',
+        paid: safeNum(det.paid ?? r.Nominal_Bayar_Rp ?? r.Dibayar, total),
+        change: safeNum(det.change ?? r.Kembalian_Rp ?? r.Kembalian, 0),
+        method: ((det.method || r.Metode_Bayar || r.Metode) as Transaction['method']) || 'Tunai',
         cashier: String(det.cashier || r.Kasir || r.Sumber || 'Kasir'),
         transferNominal:
           det.transferNominal !== undefined
@@ -2821,17 +2882,21 @@ export async function pullCloudViaProxy(
     const grouped = new Map<string, SubsidyRecord>();
     for (const r of d.Subsidi) {
       const det = parseDetailJson(r.Detail_JSON);
-      const rawId = String(det.id || r.ID || '').replace(/_(KTP|KK)$/, '');
+      const rawId = String(det.id || r.ID || '').replace(/_(KTP|KK|SELFIE)$/, '');
       if (!rawId) continue;
       const existing = grouped.get(rawId);
       const link = r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : '';
       const doc = String(det.doc || '');
-      const colKtp = cleanSubCell(r.Link_Foto_KTP || det.ktpDriveUrl);
-      const colKk = cleanSubCell(r.Link_Foto_KK || det.kkDriveUrl);
+      const colKtp = cleanSubCell(r.Link_Foto_KTP || r.Foto_KTP || det.ktpDriveUrl);
+      const colKk = cleanSubCell(r.Link_Foto_KK || r.Foto_KK || det.kkDriveUrl);
+      const colSelfie = cleanSubCell(r.Foto_Selfie || det.selfieDriveUrl);
       const parsedNik = cleanSubCell(r.NIK || det.nik) || existing?.nik || '-';
       const cleanNikDigits = parsedNik.replace(/\D/g, '');
       const masterDoc = cleanNikDigits ? masterDocByNik.get(cleanNikDigits) : undefined;
-      const parsedKk = cleanSubCell(r.No_KK || det.kk) || masterDoc?.kk || existing?.kk || '-';
+      const parsedKk = cleanSubCell(r.No_KK || r.KK || det.kk) || masterDoc?.kk || existing?.kk || '-';
+      const poktanVal = cleanSubCell(r.Kelompok_Tani || det.kelompokTani) || existing?.kelompokTani;
+      const progRaw = String(det.programType || (poktanVal ? 'ipubers' : existing?.programType || 'umum'));
+      const programType: SubsidyRecord['programType'] = progRaw === 'ipubers' ? 'ipubers' : 'umum';
 
       grouped.set(rawId, {
         id: rawId,
@@ -2841,15 +2906,16 @@ export async function pullCloudViaProxy(
         ),
         nik: parsedNik,
         kk: parsedKk,
-        name: cleanSubCell(r.Nama_Penerima || det.name || r.Sumber) || existing?.name || '-',
+        name: cleanSubCell(r.Nama_Penerima || r.Nama || det.name || r.Sumber) || existing?.name || '-',
         address: cleanSubCell(r.Alamat || det.address) || existing?.address || '-',
         itemId: cleanSubCell(r.Kode_Barang || det.itemId) || existing?.itemId || 'P002',
         itemName:
-          cleanSubCell(r.Nama_Barang || det.itemName) || existing?.itemName || cleanSubCell(r.Ringkasan) || 'Subsidi',
+          cleanSubCell(r.Nama_Barang || r.Barang || det.itemName) || existing?.itemName || cleanSubCell(r.Ringkasan) || 'Subsidi',
         qty: safeNum(r.Qty ?? det.qty, existing?.qty || 1),
-        total: safeNum(r.Total_Rp ?? det.total, existing?.total || 0),
+        total: safeNum(r.Total_Rp ?? r.Total ?? det.total, existing?.total || 0),
         ktpPhoto: existing?.ktpPhoto || '',
         kkPhoto: existing?.kkPhoto || '',
+        selfiePhoto: existing?.selfiePhoto || '',
         ktpDriveUrl:
           colKtp ||
           (doc === 'KTP' && link ? link : undefined) ||
@@ -2860,7 +2926,25 @@ export async function pullCloudViaProxy(
           (doc === 'KK' && link ? link : undefined) ||
           masterDoc?.kkDriveUrl ||
           existing?.kkDriveUrl,
-        verifiedBy: cleanSubCell(r.Petugas_Verifikasi || det.verifiedBy) || existing?.verifiedBy || 'cloud',
+        selfieDriveUrl:
+          colSelfie ||
+          (doc === 'SELFIE' && link ? link : undefined) ||
+          existing?.selfieDriveUrl,
+        programType,
+        ...(det.rdkkId || existing?.rdkkId ? { rdkkId: String(det.rdkkId || existing?.rdkkId) } : {}),
+        ...(poktanVal ? { kelompokTani: poktanVal } : {}),
+        ...(det.fertilizerType || existing?.fertilizerType
+          ? { fertilizerType: (det.fertilizerType || existing?.fertilizerType) as SubsidyRecord['fertilizerType'] }
+          : {}),
+        ...(det.unitKg !== undefined || existing?.unitKg !== undefined
+          ? { unitKg: safeNum(det.unitKg ?? existing?.unitKg, 0) }
+          : {}),
+        ...(det.musimTanam || existing?.musimTanam
+          ? { musimTanam: String(det.musimTanam || existing?.musimTanam) }
+          : {}),
+        ...(typeof det.lat === 'number' ? { lat: det.lat } : existing?.lat !== undefined ? { lat: existing.lat } : {}),
+        ...(typeof det.lng === 'number' ? { lng: det.lng } : existing?.lng !== undefined ? { lng: existing.lng } : {}),
+        verifiedBy: cleanSubCell(r.Petugas_Verifikasi || r.Petugas || det.verifiedBy) || existing?.verifiedBy || 'cloud',
         syncStatus: 'synced',
       });
     }
@@ -2869,6 +2953,56 @@ export async function pullCloudViaProxy(
       Array.from(grouped.values()),
       (x) => x.id
     );
+  }
+
+  if (Array.isArray(d.RDKK_Pupuk) && d.RDKK_Pupuk.length > 0) {
+    const cleanCell = (v: unknown): string => {
+      const s = String(v ?? '').replace(/^'/, '').trim();
+      return s === '-' ? '' : s;
+    };
+    const serverRdkk: RdkkRecipient[] = [];
+    for (const r of d.RDKK_Pupuk) {
+      const det = parseDetailJson(r.Detail_JSON);
+      const nik = cleanCell(det.nik || r.NIK).replace(/\D/g, '');
+      const id = String(det.id || r.ID || (nik ? `RDKK-${nik}` : '')).trim();
+      if (!id && !nik) continue;
+      serverRdkk.push({
+        id: id || `RDKK-${nik}`,
+        nik,
+        nama: cleanCell(det.nama || r.Nama_Petani) || '-',
+        kelompokTani: cleanCell(det.kelompokTani || r.Kelompok_Tani) || 'Poktan Umum',
+        gapoktan: cleanCell(det.gapoktan || r.Gapoktan) || undefined,
+        desa: cleanCell(det.desa || r.Desa) || undefined,
+        kecamatan: cleanCell(det.kecamatan || r.Kecamatan) || undefined,
+        komoditas: cleanCell(det.komoditas || r.Komoditas) || undefined,
+        luasLahanHa:
+          det.luasLahanHa !== undefined || r.Luas_Ha !== undefined || r.Luas_Lahan_Ha !== undefined
+            ? safeNum(det.luasLahanHa ?? r.Luas_Ha ?? r.Luas_Lahan_Ha, 0)
+            : undefined,
+        musimTanam: cleanCell(det.musimTanam || r.Musim_Tanam) || undefined,
+        kuotaUreaKg: Math.max(0, safeNum(det.kuotaUreaKg ?? r.Kuota_Urea_Kg, 0)),
+        kuotaNpkKg: Math.max(0, safeNum(det.kuotaNpkKg ?? r.Kuota_NPK_Kg, 0)),
+        kuotaNpkKhususKg: Math.max(0, safeNum(det.kuotaNpkKhususKg ?? r.Kuota_NPK_Khusus_Kg, 0)),
+        kuotaOrganikKg: Math.max(0, safeNum(det.kuotaOrganikKg ?? r.Kuota_Organik_Kg, 0)),
+        aktif:
+          det.aktif !== undefined
+            ? det.aktif !== false
+            : cleanCell(r.Status_Aktif) !== 'Non-Aktif' && cleanCell(r.Aktif).toUpperCase() !== 'TIDAK',
+        catatan: cleanCell(det.catatan || r.Catatan || det.sumberFile || r.Sumber_File) || undefined,
+        uploadedAt: String(
+          det.uploadedAt || det.updatedAt || r.Terakhir_Update || r.Updated_At || new Date().toISOString()
+        ),
+        uploadedBy: cleanCell(det.uploadedBy) || undefined,
+        syncStatus: 'synced',
+      });
+    }
+    if (serverRdkk.length > 0) {
+      next.rdkkRecipients = mergeByKey(
+        currentState.rdkkRecipients || [],
+        serverRdkk,
+        (x) => x.id || x.nik
+      );
+    }
   }
 
   if (Array.isArray(d.Sarpras) && d.Sarpras.length > 0) {
@@ -2889,14 +3023,19 @@ export async function pullCloudViaProxy(
         jumlah: Math.max(1, safeNum(det.jumlah ?? r.Jumlah, 1)),
         lokasi: String(det.lokasi || r.Lokasi || r.Sumber || '-'),
         kondisi,
-        tglCekTerakhir: String(det.tglCekTerakhir || r.Tgl_Cek_Terakhir || r.Tanggal_Waktu || '-'),
+        tglCekTerakhir: String(det.tglCekTerakhir || r.Tgl_Cek_Terakhir || r.Tgl_Cek || r.Tanggal_Waktu || '-'),
         catatan: String(det.catatan || r.Catatan || ''),
         foto: '',
         lat: typeof det.lat === 'number' ? det.lat : null,
         lng: typeof det.lng === 'number' ? det.lng : null,
         alamat: det.alamat ? String(det.alamat) : r.Alamat && r.Alamat !== '-' ? String(r.Alamat) : undefined,
         lastPhotoTimestamp: det.lastPhotoTimestamp ? String(det.lastPhotoTimestamp) : undefined,
-        driveUrl: r.Link_Media && r.Link_Media !== '-' ? String(r.Link_Media) : undefined,
+        driveUrl:
+          r.Link_Foto && r.Link_Foto !== '-'
+            ? String(r.Link_Foto)
+            : r.Link_Media && r.Link_Media !== '-'
+              ? String(r.Link_Media)
+              : undefined,
         syncStatus: 'synced',
       };
     });
@@ -2915,17 +3054,19 @@ export async function pullCloudViaProxy(
       const driveUrl =
         r.Link_Foto_Unit && r.Link_Foto_Unit !== '-'
           ? String(r.Link_Foto_Unit)
-          : r.Link_Media && r.Link_Media !== '-'
-            ? String(r.Link_Media)
-            : undefined;
-      if (det.recordKind === 'vehicle' || (det.nopol && det.jenis) || r.No_Polisi && r.Jenis) {
+          : r.Link_Foto && r.Link_Foto !== '-'
+            ? String(r.Link_Foto)
+            : r.Link_Media && r.Link_Media !== '-'
+              ? String(r.Link_Media)
+              : undefined;
+      if (det.recordKind === 'vehicle' || (det.nopol && det.jenis) || (r.No_Polisi && r.Jenis)) {
         serverVehicles.push({
           id: String(det.id || r.ID || ''),
           kode: String(det.kode || r.Kode || r.ID || ''),
-          nama: String(det.nama || r.Nama_Kendaraan || r.Ringkasan || '-'),
-          nopol: String(det.nopol || r.No_Polisi || '-'),
+          nama: String(det.nama || r.Nama_Kendaraan || r.Nama_Unit || r.Ringkasan || '-'),
+          nopol: String(det.nopol || r.No_Polisi || r.Nopol || '-'),
           jenis: ((det.jenis || r.Jenis) as VehicleItem['jenis']) || 'Mobil Box / Pick Up',
-          driverUtama: String(det.driverUtama || r.Driver_Utama || r.Sumber || '-'),
+          driverUtama: String(det.driverUtama || r.Driver_Utama || r.Driver || r.Sumber || '-'),
           odometerKm: Math.max(0, safeNum(det.odometerKm ?? r.Odometer_KM, 0)),
           kapasitasTangkiLiter:
             det.kapasitasTangkiLiter !== undefined
@@ -2942,7 +3083,7 @@ export async function pullCloudViaProxy(
             det.lastServiceKm !== undefined ? safeNum(det.lastServiceKm, 0) : undefined,
           lastCheckDate: det.lastCheckDate ? String(det.lastCheckDate) : undefined,
           lastCheckResult: det.lastCheckResult as VehicleItem['lastCheckResult'],
-          masaStnk: det.masaStnk ? String(det.masaStnk) : undefined,
+          masaStnk: det.masaStnk ? String(det.masaStnk) : r.Masa_STNK ? String(r.Masa_STNK) : undefined,
           catatan: String(det.catatan || r.Catatan || ''),
           foto: '',
           driveUrl,
@@ -2952,17 +3093,17 @@ export async function pullCloudViaProxy(
         serverVehicleLogs.push({
           id: String(det.id || r.ID || ''),
           vehicleId: String(det.vehicleId || ''),
-          vehicleName: String(det.vehicleName || r.Nama_Kendaraan || '-'),
-          nopol: String(det.nopol || r.No_Polisi || '-'),
+          vehicleName: String(det.vehicleName || r.Nama_Kendaraan || r.Unit || '-'),
+          nopol: String(det.nopol || r.No_Polisi || r.Nopol || '-'),
           date: String(det.date || r.Waktu_WIB || r.Tanggal_Waktu || new Date().toISOString()),
-          type: ((det.type || r.Jenis_Log) as VehicleLog['type']) || 'BBM',
-          driverName: String(det.driverName || r.Driver_Petugas || r.Sumber || '-'),
+          type: ((det.type || r.Jenis_Log || r.Jenis) as VehicleLog['type']) || 'BBM',
+          driverName: String(det.driverName || r.Driver_Petugas || r.Driver || r.Sumber || '-'),
           odometerKm: Math.max(0, safeNum(det.odometerKm ?? r.Odometer_KM, 0)),
           prevOdometerKm:
             det.prevOdometerKm !== undefined ? safeNum(det.prevOdometerKm, 0) : undefined,
           fuelType: (det.fuelType || (r.Jenis_BBM && r.Jenis_BBM !== '-' ? r.Jenis_BBM : undefined)) as VehicleLog['fuelType'],
-          liters: det.liters !== undefined ? safeNum(det.liters, 0) : undefined,
-          cost: Math.max(0, safeNum(det.cost ?? r.Biaya_Rp, 0)),
+          liters: det.liters !== undefined ? safeNum(det.liters, 0) : r.Liter !== undefined ? safeNum(r.Liter, 0) : undefined,
+          cost: Math.max(0, safeNum(det.cost ?? r.Biaya_Rp ?? r.Biaya, 0)),
           efficiencyKmPerLiter:
             det.efficiencyKmPerLiter !== undefined
               ? safeNum(det.efficiencyKmPerLiter, 0)
@@ -3034,13 +3175,18 @@ export async function pullCloudViaProxy(
             : r.Nama_Shift && r.Nama_Shift !== '-'
               ? String(r.Nama_Shift)
               : existing?.shiftName,
-        modalAwal: det.modalAwal !== undefined ? safeNum(det.modalAwal, 0) : r.Modal_Awal_Rp !== undefined ? safeNum(r.Modal_Awal_Rp, 0) : existing?.modalAwal,
+        modalAwal:
+          det.modalAwal !== undefined
+            ? safeNum(det.modalAwal, 0)
+            : r.Modal_Awal_Rp !== undefined || r.Modal_Awal !== undefined
+              ? safeNum(r.Modal_Awal_Rp ?? r.Modal_Awal, 0)
+              : existing?.modalAwal,
         txCount: safeNum(det.txCount ?? r.Jumlah_Transaksi, existing?.txCount || 0),
-        tunai: safeNum(det.tunai ?? r.Tunai_Sistem_Rp, existing?.tunai || 0),
-        nonTunai: safeNum(det.nonTunai ?? r.Non_Tunai_Rp, existing?.nonTunai || 0),
-        fisik: safeNum(det.fisik ?? r.Kas_Fisik_Rp, existing?.fisik || 0),
-        diff: safeNum(det.diff ?? r.Selisih_Kas_Rp, existing?.diff || 0),
-        alasan: String(det.alasan || r.Alasan_Selisih || existing?.alasan || '-'),
+        tunai: safeNum(det.tunai ?? r.Tunai_Sistem_Rp ?? r.Tunai, existing?.tunai || 0),
+        nonTunai: safeNum(det.nonTunai ?? r.Non_Tunai_Rp ?? r.Non_Tunai, existing?.nonTunai || 0),
+        fisik: safeNum(det.fisik ?? r.Kas_Fisik_Rp ?? r.Fisik_Laci, existing?.fisik || 0),
+        diff: safeNum(det.diff ?? r.Selisih_Kas_Rp ?? r.Selisih, existing?.diff || 0),
+        alasan: String(det.alasan || r.Alasan_Selisih || r.Alasan || existing?.alasan || '-'),
         catatanPenting:
           det.catatanPenting !== undefined
             ? String(det.catatanPenting)
@@ -3172,6 +3318,25 @@ export async function pullCloudViaProxy(
       syncStatus: 'synced',
     }));
     next.auditLogs = mergeByKey(currentState.auditLogs, serverAudits, (x) => x.id);
+  } else if (Array.isArray(d.Audit_Log) && d.Audit_Log.length > 0) {
+    const serverAudits: AuditLog[] = d.Audit_Log.map((r) => {
+      const det = parseDetailJson(r.Detail_JSON);
+      return {
+        id: String(det.id || r.ID || ''),
+        date: String(det.date || r.Tanggal_Waktu || r.Waktu_WIB || ''),
+        shiftId: det.shiftId ? String(det.shiftId) : undefined,
+        shiftLabel: det.shiftLabel ? String(det.shiftLabel) : undefined,
+        loginId: det.loginId ? String(det.loginId) : undefined,
+        userName: det.userName ? String(det.userName) : r.Pengguna && r.Pengguna !== '-' ? String(r.Pengguna) : undefined,
+        userPosition: det.userPosition ? String(det.userPosition) : undefined,
+        role: String(det.role || r.Peran || 'kasir'),
+        action: String(det.action || r.Aksi || '-'),
+        refId: String(det.refId || r.Ref_ID || '-'),
+        detail: String(det.detail || r.Detail || ''),
+        syncStatus: 'synced',
+      };
+    });
+    next.auditLogs = mergeByKey(currentState.auditLogs, serverAudits, (x) => x.id);
   } else if (Array.isArray(d.Audit_Logs) && d.Audit_Logs.length > 0) {
     const serverAudits: AuditLog[] = d.Audit_Logs.map((r) => {
       const det = parseDetailJson(r.Detail_JSON);
@@ -3197,10 +3362,10 @@ export async function pullCloudViaProxy(
     const serverArs: ReportArchive[] = d.Arsip_Laporan.map((r) => {
       const k = parseDetailJson(r.KPI_JSON);
       return {
-        id: String(r.id || ''),
-        periode: (r.periode as ReportArchive['periode']) || 'bulanan',
-        label: String(r.label || r.id || ''),
-        rentangTanggal: String(r.rentangTanggal || '-'),
+        id: String(r.id || r.ID || ''),
+        periode: ((r.periode || r.Periode) as ReportArchive['periode']) || 'bulanan',
+        label: String(r.label || r.Label || r.id || r.ID || ''),
+        rentangTanggal: String(r.rentangTanggal || r.Rentang_Tanggal || '-'),
         kpi: {
           posCount: safeNum(k.posCount),
           posTotal: safeNum(k.posTotal),
@@ -3213,8 +3378,8 @@ export async function pullCloudViaProxy(
           auditCount: safeNum(k.auditCount),
         },
         details: [],
-        waktuDibuat: String(r.waktuDibuat || new Date().toISOString()),
-        dibuatOleh: String(r.dibuatOleh || 'cloud'),
+        waktuDibuat: String(r.waktuDibuat || r.Waktu_Dibuat || new Date().toISOString()),
+        dibuatOleh: String(r.dibuatOleh || r.Dibuat_Oleh || 'cloud'),
         syncStatus: 'synced',
       };
     });
@@ -3426,4 +3591,98 @@ export async function testPublicCatalogEndpoint(params: {
   }
 }
 
+export async function flushOutboxQueue(params: {
+  tenantId: string;
+  endpointUrl?: string;
+  syncToken?: string;
+  adminToken?: string;
+}): Promise<{ flushed: number; remaining: number; errorCode?: string; error?: string }> {
+  const safeTenantId = (params.tenantId || '').trim();
+  const targetUrl = (params.endpointUrl || '').trim();
+  if (!safeTenantId || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return { flushed: 0, remaining: 0 };
+  }
+  const items = await getOutboxItems(safeTenantId, targetUrl || undefined);
+  if (items.length === 0) return { flushed: 0, remaining: 0 };
 
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.adminToken) headers.Authorization = `Bearer ${params.adminToken}`;
+  let flushed = 0;
+
+  for (const item of items) {
+    if ((item.attempts || 0) >= 8) continue;
+    try {
+      let res: Response;
+      if (
+        item.action === 'upsertBatch' &&
+        item.payload?.sheet === 'Order_Marketplace' &&
+        Array.isArray(item.payload?.rows) &&
+        item.payload.rows.length > 0
+      ) {
+        const firstRow = item.payload.rows[0] as Record<string, unknown>;
+        res = await fetch('/api/cloud/marketplace-complete', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...(targetUrl ? { url: targetUrl } : {}),
+            ...(params.syncToken ? { syncToken: params.syncToken } : {}),
+            tenantId: safeTenantId,
+            orderId: String(firstRow.order_id || ''),
+            posRefId: String(firstRow.pos_ref_id || ''),
+            processedBy: String(firstRow.processed_by || 'Kasir'),
+            statusOrder:
+              String(firstRow.status_order || 'SELESAI').toUpperCase() === 'DIPROSES'
+                ? 'DIPROSES'
+                : String(firstRow.status_order || 'SELESAI').toUpperCase() === 'BATAL'
+                  ? 'BATAL'
+                  : 'SELESAI',
+          }),
+        });
+      } else {
+        res = await fetch('/api/cloud/push', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...(targetUrl ? { url: targetUrl } : {}),
+            ...(params.syncToken ? { syncToken: params.syncToken } : {}),
+            tenantId: safeTenantId,
+            payload: {
+              action: item.action,
+              tenantId: safeTenantId,
+              ...item.payload,
+            },
+          }),
+        });
+      }
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        errorCode?: string;
+      };
+      if (json.errorCode === 'TENANT_MISMATCH') {
+        await markOutboxAttempt(item.id, json.error || 'TENANT_MISMATCH', safeTenantId);
+        return {
+          flushed,
+          remaining: items.length - flushed,
+          errorCode: 'TENANT_MISMATCH',
+          error: json.error || 'TENANT_MISMATCH',
+        };
+      }
+      if (!res.ok || !json.ok) {
+        await markOutboxAttempt(item.id, json.error || `HTTP ${res.status}`, safeTenantId);
+        continue;
+      }
+      await removeOutboxItem(item.id, safeTenantId);
+      flushed += 1;
+    } catch (err) {
+      await markOutboxAttempt(
+        item.id,
+        err instanceof Error ? err.message : 'Koneksi gagal',
+        safeTenantId
+      );
+    }
+  }
+
+  const remainingList = await getOutboxItems(safeTenantId, targetUrl || undefined);
+  return { flushed, remaining: remainingList.length };
+}

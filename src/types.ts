@@ -97,6 +97,31 @@ export interface Transaction {
   syncStatus: SyncStatus;
 }
 
+export type FertilizerType = 'UREA' | 'NPK' | 'NPK_KHUSUS' | 'ORGANIK';
+
+export interface RdkkRecipient {
+  id: string;
+  nik: string;
+  nama: string;
+  noKk?: string;
+  kelompokTani: string;
+  gapoktan?: string;
+  desa?: string;
+  kecamatan?: string;
+  komoditas?: string;
+  luasLahanHa?: number;
+  musimTanam?: string;
+  kuotaUreaKg: number;
+  kuotaNpkKg: number;
+  kuotaNpkKhususKg?: number;
+  kuotaOrganikKg?: number;
+  aktif: boolean;
+  catatan?: string;
+  uploadedAt: string;
+  uploadedBy?: string;
+  syncStatus: SyncStatus;
+}
+
 export interface SubsidyRecord {
   id: string;
   date: string;
@@ -111,8 +136,18 @@ export interface SubsidyRecord {
   total: number;
   ktpPhoto: string;
   kkPhoto: string;
+  selfiePhoto?: string;
   ktpDriveUrl?: string;
   kkDriveUrl?: string;
+  selfieDriveUrl?: string;
+  programType?: 'umum' | 'ipubers';
+  rdkkId?: string;
+  kelompokTani?: string;
+  fertilizerType?: FertilizerType;
+  unitKg?: number;
+  musimTanam?: string;
+  lat?: number | null;
+  lng?: number | null;
   verifiedBy: string;
   syncStatus: SyncStatus;
 }
@@ -614,6 +649,7 @@ export interface AppState {
   loans: Loan[];
   transactions: Transaction[];
   subsidyRecords: SubsidyRecord[];
+  rdkkRecipients?: RdkkRecipient[];
   employees: Employee[];
   attendance: AttendanceRecord[];
   stockLogs: StockLog[];
@@ -658,6 +694,10 @@ export interface MarketplaceOrder {
   customerAddress: string;
   paymentMethod?: string;
   items: MarketplaceOrderItem[];
+  itemsSubtotal?: number;
+  deliveryMode?: 'DELIVERY' | 'PICKUP';
+  distanceKm?: number;
+  deliveryFee?: number;
   total: number;
   notes?: string;
   statusOrder: MarketplaceOrderStatus;

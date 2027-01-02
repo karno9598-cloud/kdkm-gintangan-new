@@ -7,6 +7,8 @@ import {
   Package,
   RefreshCw,
   ShoppingBag,
+  Store,
+  Truck,
   User,
 } from 'lucide-react';
 import { formatDateTimeID, formatRp, isSafeHttpUrl } from '../lib/format';
@@ -98,8 +100,58 @@ export function normalizeMarketplaceRows(rawRows: Array<Record<string, unknown>>
             ? 'BATAL'
             : 'BARU';
 
-    const computedTotal = items.reduce((sum, it) => sum + (it.subtotal ?? it.qty * it.price), 0);
-    const total = Number(row.total ?? row.total_amount ?? row.grand_total) || computedTotal;
+    const rawNotes = String(row.notes ?? row.catatan ?? '').trim();
+    const tagMatch = rawNotes.match(/^\[(DELIVERY|PICKUP)(?:\s*·\s*([^\]]*))?\]\s*/i);
+    let deliveryMode: 'DELIVERY' | 'PICKUP' | undefined;
+    let distanceKm: number | undefined;
+    let deliveryFee = 0;
+
+    const rawMode = String(row.delivery_mode ?? row.deliveryMode ?? '').trim().toUpperCase();
+    if (rawMode === 'DELIVERY' || rawMode === 'DELIVERY_ORDER' || rawMode === 'ANTAR') {
+      deliveryMode = 'DELIVERY';
+    } else if (rawMode === 'PICKUP' || rawMode === 'AMBIL') {
+      deliveryMode = 'PICKUP';
+    } else if (tagMatch) {
+      deliveryMode = tagMatch[1].toUpperCase() === 'DELIVERY' ? 'DELIVERY' : 'PICKUP';
+    }
+
+    const rawDist = Number(row.distance_km ?? row.distanceKm);
+    if (Number.isFinite(rawDist) && rawDist > 0) {
+      distanceKm = Math.round(rawDist * 10) / 10;
+    } else if (tagMatch?.[2]) {
+      const dm = tagMatch[2].match(/([\d.,]+)\s*km/i);
+      if (dm) {
+        const parsedDist = Number(dm[1].replace(',', '.'));
+        if (Number.isFinite(parsedDist) && parsedDist > 0) {
+          distanceKm = Math.round(parsedDist * 10) / 10;
+        }
+      }
+    }
+
+    const rawFee = Number(row.delivery_fee ?? row.deliveryFee ?? row.ongkir);
+    if (deliveryMode !== 'PICKUP') {
+      if (Number.isFinite(rawFee) && rawFee > 0) {
+        deliveryFee = Math.round(rawFee);
+      } else if (tagMatch?.[2]) {
+        const fm = tagMatch[2].match(/Transport\s*Rp\s*([\d.]+)/i);
+        if (fm) {
+          const parsedFee = Number(fm[1].replace(/\./g, ''));
+          if (Number.isFinite(parsedFee) && parsedFee > 0) {
+            deliveryFee = Math.round(parsedFee);
+          }
+        }
+      }
+    }
+    if (!deliveryMode && deliveryFee > 0) {
+      deliveryMode = 'DELIVERY';
+    }
+
+    const cleanNotes = tagMatch ? rawNotes.slice(tagMatch[0].length).trim() : rawNotes;
+    const computedItemsSubtotal = items.reduce((sum, it) => sum + (it.subtotal ?? it.qty * it.price), 0);
+    const itemsSubtotal = Number(row.items_subtotal ?? row.itemsSubtotal) || computedItemsSubtotal;
+    const rawTotal = Number(row.total ?? row.total_amount ?? row.grand_total);
+    const total =
+      Number.isFinite(rawTotal) && rawTotal > 0 ? Math.max(rawTotal, itemsSubtotal + deliveryFee) : itemsSubtotal + deliveryFee;
 
     result.push({
       orderId,
@@ -108,8 +160,12 @@ export function normalizeMarketplaceRows(rawRows: Array<Record<string, unknown>>
       customerPhone: String(row.customer_phone ?? row.customerPhone ?? row.no_hp ?? '').trim(),
       customerAddress: String(row.customer_address ?? row.customerAddress ?? row.alamat ?? '').trim(),
       paymentMethod: String(row.payment_method ?? row.paymentMethod ?? row.metode_bayar ?? 'COD').trim(),
-      notes: String(row.notes ?? row.catatan ?? '').trim(),
+      notes: cleanNotes,
       items,
+      itemsSubtotal,
+      ...(deliveryMode ? { deliveryMode } : {}),
+      ...(distanceKm !== undefined ? { distanceKm } : {}),
+      ...(deliveryFee > 0 ? { deliveryFee } : {}),
       total,
       statusOrder,
       posRefId: String(row.pos_ref_id ?? row.posRefId ?? '').trim(),
@@ -188,8 +244,8 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
               Pesanan dari KDKMP Mart (Marketplace Publik)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-              Menerima pesanan langsung dari KDKMP Mart via Server Bridge &amp; tab <span className="font-mono font-semibold text-slate-700">Order_Marketplace</span>. Saat kasir/gudang menekan{' '}
-              <strong>Proses ke POS</strong>, stok Gudang dipotong resmi, nomor transaksi <span className="font-mono">pos_ref_id</span> dicatat, dan status berubah menjadi <strong>SELESAI</strong>.
+              Menerima pesanan WA dari KDKMP Mart via Server Bridge &amp; tab <span className="font-mono font-semibold text-slate-700">Order_Marketplace</span>. Setelah pembeli deal &amp; transfer, kasir/gudang menekan{' '}
+              <strong>Proses ke POS</strong> agar stok Gudang dipotong resmi, uang transport (jika Delivery) tercatat di Kas Retail, nomor <span className="font-mono">pos_ref_id</span> dicatat, dan status menjadi <strong>SELESAI</strong>.
             </p>
           </div>
         </div>
@@ -312,6 +368,18 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${badge.cls}`}>
                             {badge.label}
                           </span>
+                          {order.deliveryMode === 'DELIVERY' && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-800">
+                              <Truck className="w-3 h-3" />
+                              Delivery{order.distanceKm ? ` · ${order.distanceKm} km` : ''}
+                            </span>
+                          )}
+                          {order.deliveryMode === 'PICKUP' && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-700">
+                              <Store className="w-3 h-3" />
+                              Ambil di Toko
+                            </span>
+                          )}
                           {order.posRefId && (
                             <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800">
                               POS: {order.posRefId}
@@ -383,6 +451,20 @@ export const MarketplaceOrdersPanel: React.FC<MarketplaceOrdersPanelProps> = ({
                           );
                         })
                       )}
+                      {order.deliveryFee && order.deliveryFee > 0 ? (
+                        <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-indigo-50/50">
+                          <div className="min-w-0 flex items-center gap-1.5 text-indigo-900">
+                            <Truck className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                            <span className="font-semibold">
+                              Uang Transport / Delivery{order.distanceKm ? ` (${order.distanceKm} km)` : ''}
+                            </span>
+                            <span className="text-[10px] text-indigo-700/80">(non-stok)</span>
+                          </div>
+                          <span className="font-bold tabular-nums text-indigo-900 shrink-0">
+                            {formatRp(order.deliveryFee)}
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
 
                     {order.notes && (

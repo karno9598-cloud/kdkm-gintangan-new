@@ -455,6 +455,13 @@ const publicOrderSchema = z.object({
   metode_bayar: z.string().trim().max(60).optional(),
   notes: z.string().trim().max(400).optional(),
   catatan: z.string().trim().max(400).optional(),
+  deliveryMode: z.string().trim().max(20).optional(),
+  delivery_mode: z.string().trim().max(20).optional(),
+  distanceKm: z.number().finite().nonnegative().max(500).optional(),
+  distance_km: z.number().finite().nonnegative().max(500).optional(),
+  deliveryFee: z.number().finite().nonnegative().max(10_000_000).optional(),
+  delivery_fee: z.number().finite().nonnegative().max(10_000_000).optional(),
+  ongkir: z.number().finite().nonnegative().max(10_000_000).optional(),
   items: z
     .array(
       z.object({
@@ -1721,6 +1728,280 @@ app.post('/api/import-legacy-ai', requireAdmin, async (req: Request, res: Respon
   });
 });
 
+// Admin/Manager-only AI extractor for e-RDKK Pupuk Bersubsidi in ANY format (Excel/CSV rows, PDF, images, DOCX/plain text)
+const parseRdkkAiSchema = z.object({
+  sourceType: z.enum(['table', 'document', 'image', 'text']),
+  fileName: z.string().max(180).optional(),
+  sheetName: z.string().max(120).optional(),
+  hint: z.string().max(320).optional(),
+  headers: z.array(z.string().max(160)).max(60).optional(),
+  rows: z.array(z.array(z.string().max(320)).max(60)).max(150).optional(),
+  rawText: z.string().max(90000).optional(),
+  document: z
+    .object({
+      base64: z.string().min(32).max(16 * 1024 * 1024),
+      mimeType: z.literal('application/pdf').default('application/pdf'),
+    })
+    .optional(),
+  images: z
+    .array(
+      z.object({
+        imageBase64: z.string().min(32).max(10 * 1024 * 1024),
+        mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).default('image/jpeg'),
+      })
+    )
+    .max(5)
+    .optional(),
+});
+
+app.post('/api/parse-rdkk-ai', requireAdmin, async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(ocrAttempts, ip, 25, 60 * 1000)) {
+    res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak permintaan pembacaan RDKK. Tunggu sebentar lalu coba lagi.',
+    });
+    return;
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      ok: false,
+      error:
+        'Layanan AI belum aktif di server (GEMINI_API_KEY belum tersedia). Untuk file Excel/CSV/TSV standar, sistem tetap dapat membaca otomatis tanpa AI.',
+    });
+    return;
+  }
+
+  const parsed = parseRdkkAiSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      ok: false,
+      error: 'Format file atau ukuran data RDKK tidak valid (maks. PDF ~12MB, 5 gambar, atau 150 baris per bagian).',
+    });
+    return;
+  }
+
+  const { sourceType, fileName, sheetName, hint, headers, rows, rawText, document, images } = parsed.data;
+  if (sourceType === 'image' && (!images || images.length === 0)) {
+    res.status(400).json({ ok: false, error: 'Pilih minimal 1 gambar/foto daftar RDKK.' });
+    return;
+  }
+  if (sourceType === 'document' && !document?.base64) {
+    res.status(400).json({ ok: false, error: 'File PDF RDKK kosong atau tidak terbaca.' });
+    return;
+  }
+  if (sourceType === 'table' && (!rows || rows.length === 0)) {
+    res.status(400).json({ ok: false, error: 'Tidak ada baris data pada tabel RDKK.' });
+    return;
+  }
+  if (sourceType === 'text' && !(rawText || '').trim()) {
+    res.status(400).json({ ok: false, error: 'Teks RDKK kosong.' });
+    return;
+  }
+
+  const systemInstruction = [
+    'Anda adalah sistem pembaca e-RDKK Pupuk Bersubsidi Kementan / i-Pubers Indonesia yang sangat presisi.',
+    'Tugas Anda mengekstrak daftar petani penerima pupuk bersubsidi dan kuotanya dari dokumen dalam format apa pun (e-RDKK resmi, PDF cetakan dinas/BPP, foto printout kelompok tani, file Word/DOCX, teks WhatsApp, atau Excel kolom bebas).',
+    'Aturan wajib:',
+    '1. Ekstrak setiap petani yang valid ke dalam records: nik (ambil digit saja, ideal 16 digit), nama, noKk (digit saja jika ada, boleh ""), kelompokTani (nama Poktan, wajib isi "-" atau nama Poktan di header dokumen bila satu dokumen milik satu Poktan), gapoktan (boleh ""), desa (boleh ""), kecamatan (boleh ""), komoditas (misal Padi/Jagung/Kedelai), luasLahanHa (angka desimal hektar, misal 0.5 atau 1.25), musimTanam (misal "2026" atau "MT 1-3").',
+    '2. Untuk kuota pupuk, konversi semua alokasi ke satuan KILOGRAM (kg) bulat:',
+    '   - Jika tabel memecah per musim (MT1, MT2, MT3) untuk jenis pupuk yang sama (misal Urea MT1 + Urea MT2 + Urea MT3), JUMLAHKAN menjadi total kuota tahunan/periode tersebut.',
+    '   - Jika satuan tertera dalam SAK (misal 2 sak Urea), kalikan 50 kg per sak untuk Urea/NPK/NPK Khusus, atau 40 kg per sak untuk Organik/Petroganik. Jika satuan TON, kalikan 1000.',
+    '   - Map ke 4 kolom angka bulat (>= 0): kuotaUreaKg, kuotaNpkKg (termasuk Phonska / NPK Phonska), kuotaNpkKhususKg (NPK Formula Khusus / Kakao / Karet jika ada), kuotaOrganikKg (Organik / Petroganik / POC dikonversi bila ada).',
+    '3. Abaikan baris header berulang, judul instansi, tanda tangan/mengetahui, dan baris TOTAL/JUMLAH/REKAPITULASI.',
+    '4. Jika header/judul dokumen mencantumkan Nama Kelompok Tani, Gapoktan, Desa, atau Kecamatan secara umum (misal di atas tabel), salin informasi tersebut ke setiap petani yang tidak punya kolomnya sendiri.',
+    '5. Jangan mengarang NIK atau angka yang tidak ada di dokumen. Jika NIK kurang jelas atau kurang dari 16 digit, tetap sertakan digit terbaca dan beri confidence "perlu_cek" + jelaskan singkat di sourceNote.',
+  ].join('\n');
+
+  const inputBlocks: Array<
+    | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+    | { type: 'document'; mime_type: 'application/pdf'; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+
+  if (sourceType === 'document' && document) {
+    inputBlocks.push({
+      type: 'document',
+      mime_type: 'application/pdf',
+      data: document.base64.replace(/^data:application\/pdf;base64,/, ''),
+    });
+  } else if (sourceType === 'image' && images) {
+    for (const img of images) {
+      inputBlocks.push({
+        type: 'image',
+        mime_type: img.mimeType,
+        data: img.imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, ''),
+      });
+    }
+  }
+
+  const textParts = [
+    fileName ? `Nama file sumber: ${fileName}` : '',
+    sheetName ? `Nama sheet: ${sheetName}` : '',
+    hint ? `Catatan/Konteks Admin: ${hint}` : '',
+  ].filter(Boolean);
+
+  if (sourceType === 'table') {
+    const compactRows = (rows || []).map((r, idx) => `${idx + 1}: ${JSON.stringify(r)}`).join('\n');
+    textParts.push(
+      `Header tabel: ${JSON.stringify(headers || [])}`,
+      `Baris data (${(rows || []).length} baris):\n${compactRows}`
+    );
+  } else if (sourceType === 'text') {
+    textParts.push(`Isi teks/dokumen RDKK:\n${(rawText || '').slice(0, 80000)}`);
+  } else {
+    textParts.push(
+      'Baca seluruh daftar petani penerima pupuk bersubsidi pada dokumen/gambar ini. Jangan lewatkan baris petani dan jangan masukkan baris TOTAL.'
+    );
+  }
+
+  textParts.push(
+    'Kembalikan JSON dengan field: summary (ringkasan singkat bahasa Indonesia), warnings (array catatan jika ada NIK tidak lengkap/kuota perlu dicek), dan records.'
+  );
+
+  inputBlocks.push({ type: 'text', text: textParts.join('\n\n') });
+
+  const responseSchema = {
+    type: 'object',
+    properties: {
+      summary: { type: 'string' },
+      warnings: { type: 'array', items: { type: 'string' } },
+      records: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            nik: { type: 'string' },
+            nama: { type: 'string' },
+            noKk: { type: 'string' },
+            kelompokTani: { type: 'string' },
+            gapoktan: { type: 'string' },
+            desa: { type: 'string' },
+            kecamatan: { type: 'string' },
+            komoditas: { type: 'string' },
+            luasLahanHa: { type: 'number' },
+            musimTanam: { type: 'string' },
+            kuotaUreaKg: { type: 'number' },
+            kuotaNpkKg: { type: 'number' },
+            kuotaNpkKhususKg: { type: 'number' },
+            kuotaOrganikKg: { type: 'number' },
+            confidence: { type: 'string', enum: ['tinggi', 'sedang', 'perlu_cek'] },
+            sourceNote: { type: 'string' },
+          },
+          required: [
+            'nik',
+            'nama',
+            'kelompokTani',
+            'kuotaUreaKg',
+            'kuotaNpkKg',
+            'confidence',
+          ],
+        },
+      },
+    },
+    required: ['summary', 'warnings', 'records'],
+  };
+
+  let lastError = 'Gagal membaca data RDKK dengan AI.';
+  for (let attempt = 0; attempt < OCR_MODELS.length; attempt++) {
+    const model = OCR_MODELS[attempt];
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        store: false,
+        system_instruction: systemInstruction,
+        input: inputBlocks,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        },
+        generation_config: {
+          thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+        },
+      });
+
+      const outText = interaction.output_text?.trim() || '{}';
+      const aiData = JSON.parse(outText) as {
+        summary?: string;
+        warnings?: string[];
+        records?: Array<Record<string, unknown>>;
+      };
+
+      const cleanStr = (v: unknown, maxLen: number): string =>
+        String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+      const cleanNum = (v: unknown): number => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+      };
+      const cleanHa = (v: unknown): number => {
+        const n = Number(String(v ?? '').replace(',', '.'));
+        return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
+      };
+
+      const normalizedRecords = (Array.isArray(aiData.records) ? aiData.records : [])
+        .map((rec) => {
+          const nikDigits = String(rec.nik ?? '').replace(/\D/g, '').slice(0, 16);
+          const kkDigits = String(rec.noKk ?? '').replace(/\D/g, '').slice(0, 16);
+          const nama = cleanStr(rec.nama, 120);
+          if (!nama && !nikDigits) return null;
+          const conf =
+            rec.confidence === 'tinggi' || rec.confidence === 'sedang' || rec.confidence === 'perlu_cek'
+              ? rec.confidence
+              : nikDigits.length === 16
+                ? 'tinggi'
+                : 'perlu_cek';
+          return {
+            nik: nikDigits,
+            nama: nama || 'Petani RDKK',
+            noKk: kkDigits,
+            kelompokTani: cleanStr(rec.kelompokTani, 120) || 'Umum',
+            gapoktan: cleanStr(rec.gapoktan, 120),
+            desa: cleanStr(rec.desa, 100),
+            kecamatan: cleanStr(rec.kecamatan, 100),
+            komoditas: cleanStr(rec.komoditas, 100),
+            luasLahanHa: cleanHa(rec.luasLahanHa),
+            musimTanam: cleanStr(rec.musimTanam, 40),
+            kuotaUreaKg: cleanNum(rec.kuotaUreaKg),
+            kuotaNpkKg: cleanNum(rec.kuotaNpkKg),
+            kuotaNpkKhususKg: cleanNum(rec.kuotaNpkKhususKg),
+            kuotaOrganikKg: cleanNum(rec.kuotaOrganikKg),
+            confidence: conf,
+            sourceNote: cleanStr(rec.sourceNote, 200),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      res.json({
+        ok: true,
+        model,
+        summary:
+          cleanStr(aiData.summary, 400) ||
+          `Berhasil mengekstrak ${normalizedRecords.length} data petani RDKK.`,
+        warnings: (Array.isArray(aiData.warnings) ? aiData.warnings : [])
+          .map((w) => cleanStr(w, 220))
+          .filter(Boolean)
+          .slice(0, 12),
+        records: normalizedRecords,
+      });
+      return;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Gagal membaca data RDKK dengan AI.';
+      if (isTransientAiError(err) && attempt < OCR_MODELS.length - 1) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      break;
+    }
+  }
+
+  res.status(502).json({
+    ok: false,
+    error: `Pemrosesan AI RDKK belum berhasil: ${lastError}. Anda tetap dapat memeriksa format atau memakai file Excel/CSV standar.`,
+  });
+});
+
 // Central single-account Google Apps Script config helper
 function getCentralGasConfig(): { url: string; source: 'env' | 'admin' | 'none' } {
   const savedUrl = (liveStore.sharedGasUrl || '').trim();
@@ -2153,6 +2434,108 @@ app.post('/api/cloud/save-config', requireAdmin, async (req: Request, res: Respo
   }
 });
 
+let gasOrderRetryInFlight = false;
+
+async function flushPendingGasOrders(targetUrl: string, syncToken?: string): Promise<number> {
+  if (gasOrderRetryInFlight || !targetUrl) return 0;
+  const orders = Array.isArray(liveStore.marketplaceOrders) ? liveStore.marketplaceOrders : [];
+  const pending = orders.filter((r) => Boolean(r._gasPending) && String(r.status_order || 'BARU').toUpperCase() === 'BARU');
+  if (pending.length === 0) return 0;
+  gasOrderRetryInFlight = true;
+  let flushed = 0;
+  try {
+    const activeTenant = (liveStore.martProfile?.tenantId || '').trim();
+    for (const row of pending.slice(0, 5)) {
+      const orderId = String(row.order_id ?? row.orderId ?? '').trim();
+      if (!orderId) continue;
+      let parsedItems: unknown[] = [];
+      try {
+        const raw = row.items_json;
+        parsedItems = typeof raw === 'string' ? JSON.parse(raw) : Array.isArray(raw) ? raw : [];
+      } catch {
+        parsedItems = [];
+      }
+      try {
+        const r = await fetchAppsScriptSafe(targetUrl, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'createOrder',
+            tenantId: activeTenant || String(row.tenant_id || ''),
+            order_id: orderId,
+            customerName: String(row.nama_pembeli || 'Pembeli KDKMP Mart'),
+            customerPhone: String(row.no_hp || ''),
+            customerAddress: String(row.alamat || ''),
+            paymentMethod: String(row.metode_bayar || 'COD'),
+            notes: String(row.catatan || ''),
+            items: parsedItems,
+            total: Number(row.total) || 0,
+            ...(syncToken ? { syncToken } : {}),
+          }),
+        });
+        if (r.status >= 200 && r.status < 300) {
+          const j = JSON.parse(r.text) as { ok?: boolean };
+          if (j.ok) {
+            row._gasPending = false;
+            flushed += 1;
+          }
+        }
+      } catch {
+        // Keep _gasPending=true to retry on next refresh
+      }
+    }
+    if (flushed > 0) {
+      saveLiveStore(liveStore);
+    }
+  } finally {
+    gasOrderRetryInFlight = false;
+  }
+  return flushed;
+}
+
+const ORDER_STATUS_RANK: Record<string, number> = {
+  BARU: 0,
+  DIPROSES: 1,
+  SELESAI: 2,
+  BATAL: 2,
+};
+
+function mergeMarketplaceOrderRows(
+  bridgeOrders: Array<Record<string, unknown>>,
+  gasRows: Array<Record<string, unknown>>
+): Array<Record<string, unknown>> {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const r of bridgeOrders) {
+    const id = String(r.order_id ?? r.orderId ?? r.id ?? '').trim();
+    if (!id) continue;
+    const { _gasPending: _omit, ...clean } = r;
+    byId.set(id, clean);
+  }
+  for (const r of gasRows) {
+    const id = String(r.order_id ?? r.orderId ?? r.id ?? '').trim();
+    if (!id) continue;
+    const prev = byId.get(id);
+    if (prev) {
+      const prevStatus = String(prev.status_order ?? prev.statusOrder ?? 'BARU').toUpperCase();
+      const nextStatus = String(r.status_order ?? r.statusOrder ?? 'BARU').toUpperCase();
+      const prevRank = ORDER_STATUS_RANK[prevStatus] ?? 0;
+      const nextRank = ORDER_STATUS_RANK[nextStatus] ?? 0;
+      if (prevRank > nextRank) {
+        byId.set(id, { ...r, ...prev });
+        continue;
+      }
+      byId.set(id, {
+        ...prev,
+        ...r,
+        metode_bayar: r.metode_bayar || prev.metode_bayar || 'COD',
+        items_json: r.items_json || prev.items_json || '[]',
+      });
+      continue;
+    }
+    byId.set(id, r);
+  }
+  return Array.from(byId.values());
+}
+
 // Pull public marketplace orders from Order_Marketplace tab (with Server Bridge fallback & merge)
 app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) => {
   const parsed = cloudMarketplaceOrdersSchema.safeParse(req.body);
@@ -2168,7 +2551,7 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
       ok: true,
       source: 'bridge',
       pulledAt: new Date().toISOString(),
-      rows: bridgeOrders,
+      rows: mergeMarketplaceOrderRows(bridgeOrders, []),
     });
     return;
   }
@@ -2178,6 +2561,10 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
     res.status(resolved.status).json({ ok: false, error: resolved.error });
     return;
   }
+
+  // Opportunistically retry any bridge orders that previously failed forwarding to Sheets
+  void flushPendingGasOrders(resolved.targetUrl, resolved.syncToken);
+
   try {
     const u = validateAppsScriptUrl(resolved.targetUrl);
     u.searchParams.set('action', 'pull');
@@ -2188,9 +2575,12 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
 
     const result = await fetchAppsScriptSafe(u.toString(), { method: 'GET' });
     if (result.status < 200 || result.status >= 300) {
-      res.status(502).json({
-        ok: false,
-        error: `Google Apps Script mengembalikan HTTP ${result.status}.`,
+      res.json({
+        ok: true,
+        source: 'bridge-fallback',
+        gasWarning: `Google Apps Script mengembalikan HTTP ${result.status}. Menampilkan pesanan dari Server Bridge.`,
+        pulledAt: new Date().toISOString(),
+        rows: mergeMarketplaceOrderRows(bridgeOrders, []),
       });
       return;
     }
@@ -2206,15 +2596,31 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
     try {
       json = JSON.parse(result.text);
     } catch {
-      res.status(502).json({ ok: false, error: 'Respons Order_Marketplace bukan JSON valid.' });
+      res.json({
+        ok: true,
+        source: 'bridge-fallback',
+        gasWarning: 'Respons Order_Marketplace bukan JSON valid. Menampilkan pesanan dari Server Bridge.',
+        pulledAt: new Date().toISOString(),
+        rows: mergeMarketplaceOrderRows(bridgeOrders, []),
+      });
       return;
     }
     if (!json.ok) {
-      res.status(json.errorCode === 'TENANT_MISMATCH' ? 409 : 403).json({
-        ok: false,
-        errorCode: json.errorCode,
-        expectedTenantId: json.expectedTenantId,
-        error: typeof json.error === 'string' ? json.error : 'Gagal membaca Order_Marketplace.',
+      if (json.errorCode === 'TENANT_MISMATCH') {
+        res.status(409).json({
+          ok: false,
+          errorCode: json.errorCode,
+          expectedTenantId: json.expectedTenantId,
+          error: typeof json.error === 'string' ? json.error : 'TENANT_MISMATCH pada Order_Marketplace.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        source: 'bridge-fallback',
+        gasWarning: typeof json.error === 'string' ? json.error : 'Gagal membaca Order_Marketplace.',
+        pulledAt: new Date().toISOString(),
+        rows: mergeMarketplaceOrderRows(bridgeOrders, []),
       });
       return;
     }
@@ -2223,36 +2629,24 @@ app.post('/api/cloud/marketplace-orders', async (req: Request, res: Response) =>
       : Array.isArray((json.data as Record<string, unknown> | undefined)?.Order_Marketplace)
         ? ((json.data as Record<string, unknown>).Order_Marketplace as Array<Record<string, unknown>>)
         : [];
-    // Merge GAS rows with any bridge-submitted orders so neither source drops an order
-    const byId = new Map<string, Record<string, unknown>>();
-    for (const r of bridgeOrders) {
-      const id = String(r.order_id ?? r.orderId ?? r.id ?? '').trim();
-      if (id) byId.set(id, r);
-    }
-    for (const r of rawRows) {
-      const id = String(r.order_id ?? r.orderId ?? r.id ?? '').trim();
-      if (!id) continue;
-      const prev = byId.get(id);
-      if (prev) {
-        const prevStatus = String(prev.status_order ?? prev.statusOrder ?? 'BARU').toUpperCase();
-        const nextStatus = String(r.status_order ?? r.statusOrder ?? 'BARU').toUpperCase();
-        if (prevStatus === 'SELESAI' && nextStatus === 'BARU') {
-          byId.set(id, { ...r, ...prev });
-          continue;
-        }
-      }
-      byId.set(id, r);
-    }
-    res.json({ ok: true, pulledAt: json.pulledAt, rows: Array.from(byId.values()) });
+    res.json({
+      ok: true,
+      source: 'merged',
+      pulledAt: json.pulledAt || new Date().toISOString(),
+      rows: mergeMarketplaceOrderRows(bridgeOrders, rawRows),
+    });
   } catch (err) {
-    res.status(502).json({
-      ok: false,
-      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+    res.json({
+      ok: true,
+      source: 'bridge-fallback',
+      gasWarning: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+      pulledAt: new Date().toISOString(),
+      rows: mergeMarketplaceOrderRows(bridgeOrders, []),
     });
   }
 });
 
-// Mark a marketplace order as SELESAI (or DIPROSES/BATAL) with pos_ref_id via upsertBatch + local bridge store
+// Mark a marketplace order as SELESAI (or DIPROSES/BATAL) with pos_ref_id via upsertBatch + local bridge store + SSE broadcast
 app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) => {
   const parsed = cloudMarketplaceCompleteSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -2264,26 +2658,46 @@ app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) 
   const processedAt = new Date().toISOString();
   const processedBy = (parsed.data.processedBy || 'Kasir').trim();
   const posRefId = parsed.data.posRefId.trim();
+  const statusOrder = parsed.data.statusOrder;
 
-  // Always update local bridge store if this order exists there
-  if (Array.isArray(liveStore.marketplaceOrders) && liveStore.marketplaceOrders.length > 0) {
-    let touched = false;
-    liveStore.marketplaceOrders = liveStore.marketplaceOrders.map((row) => {
-      const rowId = String(row.order_id ?? row.orderId ?? row.id ?? '').trim();
-      if (rowId !== orderId) return row;
-      touched = true;
-      return {
-        ...row,
-        status_order: parsed.data.statusOrder,
-        pos_ref_id: posRefId,
-        processed_by: processedBy,
-        processed_at: processedAt,
-      };
-    });
-    if (touched) {
-      saveLiveStore(liveStore);
-    }
-  }
+  // Always update local bridge store (or insert a completion record if order originated in GAS)
+  const existingOrders = Array.isArray(liveStore.marketplaceOrders) ? liveStore.marketplaceOrders : [];
+  let found = false;
+  const updatedOrders = existingOrders.map((row) => {
+    const rowId = String(row.order_id ?? row.orderId ?? row.id ?? '').trim();
+    if (rowId !== orderId) return row;
+    found = true;
+    return {
+      ...row,
+      status_order: statusOrder,
+      pos_ref_id: posRefId,
+      processed_by: processedBy,
+      processed_at: processedAt,
+      _gasPending: false,
+    };
+  });
+  liveStore.marketplaceOrders = found
+    ? updatedOrders
+    : [
+        {
+          order_id: orderId,
+          status_order: statusOrder,
+          pos_ref_id: posRefId,
+          processed_by: processedBy,
+          processed_at: processedAt,
+        },
+        ...existingOrders,
+      ].slice(0, 300);
+  saveLiveStore(liveStore);
+
+  // Immediately broadcast status change to all open cashier/gudang/admin tabs
+  broadcastSseEvent('marketplace-order-updated', {
+    orderId,
+    statusOrder,
+    posRefId,
+    processedBy,
+    processedAt,
+  });
 
   const requested = (parsed.data.url || '').trim();
   const central = getCentralGasConfig();
@@ -2308,7 +2722,7 @@ app.post('/api/cloud/marketplace-complete', async (req: Request, res: Response) 
         rows: [
           {
             order_id: orderId,
-            status_order: parsed.data.statusOrder,
+            status_order: statusOrder,
             pos_ref_id: posRefId,
             processed_by: processedBy,
             processed_at: processedAt,
@@ -2405,7 +2819,8 @@ app.post('/api/cloud/publish-catalog', requireAdmin, async (req: Request, res: R
       });
       return;
     }
-    res.json({ ok: true, result: json });
+    broadcastPublicCatalogUpdate('publish-catalog');
+    res.json({ ok: true, count: parsed.data.rows.length, result: json });
   } catch (err) {
     res.status(502).json({
       ok: false,
@@ -2484,9 +2899,9 @@ app.post('/api/cloud/save-mart-link', requireAdmin, (req: Request, res: Response
     };
   }
   liveStore.updatedAt = new Date().toISOString();
-  publicCatalogCache = null;
   publicLiveStateCache = null;
   saveLiveStore(liveStore);
+  broadcastPublicCatalogUpdate('mart-link-updated');
   broadcastSseEvent('presence', {
     onlineUsers: getOnlineUsersList(),
     martAppUrl: liveStore.martAppUrl || '',
@@ -2499,20 +2914,34 @@ app.post('/api/cloud/save-mart-link', requireAdmin, (req: Request, res: Response
 });
 
 // Serve unified Google Apps Script gatekeeper template directly (no secrets inside)
-app.get(['/api/code-gs', '/code.gs', '/apps-script/Code.gs'], (req: Request, res: Response) => {
-  const codePath = path.resolve(ROOT_DIR, 'apps-script', 'Code.gs');
-  try {
-    const content = fs.readFileSync(codePath, 'utf-8');
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache');
-    if (req.query.download === '1') {
-      res.setHeader('Content-Disposition', 'attachment; filename="Code.gs"');
+app.get(
+  ['/api/code-gs', '/code.gs', '/apps-script/Code.gs'],
+  (req: Request, res: Response, next: NextFunction) => {
+    // Allow Vite dev server module imports (e.g. `import ... from '../../apps-script/Code.gs?raw'`)
+    if (
+      req.path === '/apps-script/Code.gs' &&
+      ('import' in req.query ||
+        'raw' in req.query ||
+        't' in req.query ||
+        req.headers['sec-fetch-dest'] === 'script')
+    ) {
+      next();
+      return;
     }
-    res.send(content);
-  } catch {
-    res.status(404).type('text/plain').send('File apps-script/Code.gs tidak ditemukan.');
+    const codePath = path.resolve(ROOT_DIR, 'apps-script', 'Code.gs');
+    try {
+      const content = fs.readFileSync(codePath, 'utf-8');
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      if (req.query.download === '1') {
+        res.setHeader('Content-Disposition', 'attachment; filename="Code.gs"');
+      }
+      res.send(content);
+    } catch {
+      res.status(404).type('text/plain').send('File apps-script/Code.gs tidak ditemukan.');
+    }
   }
-});
+);
 
 // Scoped Public CORS Middleware (strictly ONLY for /api/public/* storefront bridge)
 app.use('/api/public', (req: Request, res: Response, next: NextFunction) => {
@@ -2542,7 +2971,7 @@ app.get('/api/public/info', (_req: Request, res: Response) => {
   const profile = liveStore.martProfile;
   res.json({
     ok: true,
-    bridgeVersion: '1.0',
+    bridgeVersion: '1.1',
     tenantId: profile?.tenantId || 'demo',
     coopName: profile?.coopName || 'KDKMP Digital',
     coopTagline: profile?.coopTagline || 'Koperasi Desa/Kelurahan Merah Putih',
@@ -2551,6 +2980,8 @@ app.get('/api/public/info', (_req: Request, res: Response) => {
     accentColor: profile?.accentColor || '#D4A017',
     martAppUrl: liveStore.martAppUrl || '',
     gasConfigured: Boolean(central.url),
+    realtimeStream: true,
+    supportsDeliveryFee: true,
     time: new Date().toISOString(),
   });
 });
@@ -2560,10 +2991,44 @@ let publicCatalogCache: {
   cache: VersionedJsonCache;
 } | null = null;
 
+// Public read-only SSE clients for KDKMP Mart real-time stock notifications (never sends private data)
+const publicStreamClients = new Set<Response>();
+let publicCatalogBroadcastTimer: NodeJS.Timeout | null = null;
+let pendingPublicCatalogReason = 'stock-updated';
+
+function broadcastPublicCatalogUpdate(reason = 'stock-updated'): void {
+  publicCatalogCache = null;
+  pendingPublicCatalogReason = reason;
+  if (publicStreamClients.size === 0) return;
+  if (publicCatalogBroadcastTimer) return;
+  publicCatalogBroadcastTimer = setTimeout(() => {
+    publicCatalogBroadcastTimer = null;
+    if (publicStreamClients.size === 0) return;
+    const frame = `event: catalog-updated\ndata: ${JSON.stringify({
+      version: liveStore.version,
+      updatedAt: liveStore.updatedAt || new Date().toISOString(),
+      reason: pendingPublicCatalogReason,
+    })}\n\n`;
+    for (const clientRes of Array.from(publicStreamClients)) {
+      if (clientRes.writableEnded || clientRes.destroyed || clientRes.writableLength > 500_000) {
+        publicStreamClients.delete(clientRes);
+        continue;
+      }
+      try {
+        clientRes.write(frame);
+      } catch {
+        publicStreamClients.delete(clientRes);
+      }
+    }
+  }, 250);
+}
+
 // Public Storefront Bridge 2: Public product catalog (NEVER exposes buyPrice, NIK, KK, or tokens)
 app.get('/api/public/catalog', async (req: Request, res: Response) => {
   const activeTenantId = liveStore.martProfile?.tenantId || 'demo';
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
   if (
+    !forceRefresh &&
     publicCatalogCache &&
     publicCatalogCache.cache.version === liveStore.version &&
     publicCatalogCache.tenantId === activeTenantId
@@ -2634,6 +3099,47 @@ app.get('/api/public/catalog', async (req: Request, res: Response) => {
   });
 });
 
+// Public Storefront Bridge 2b: Read-only SSE stream notifying KDKMP Mart when ready stock changes
+app.get('/api/public/stream', (req: Request, res: Response) => {
+  if (publicStreamClients.size >= 150) {
+    res.status(503).json({ ok: false, error: 'Koneksi realtime katalog sedang penuh.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  publicStreamClients.add(res);
+  res.write(
+    `event: catalog-ready\ndata: ${JSON.stringify({
+      ok: true,
+      version: liveStore.version,
+      updatedAt: liveStore.updatedAt || new Date().toISOString(),
+    })}\n\n`
+  );
+
+  const heartbeat = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      clearInterval(heartbeat);
+      publicStreamClients.delete(res);
+      return;
+    }
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      publicStreamClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    publicStreamClients.delete(res);
+  });
+});
+
 // Public Storefront Bridge 3: Receive customer checkout order from KDKMP Mart (append-only, rate-limited)
 app.post('/api/public/order', async (req: Request, res: Response) => {
   if (!checkRateLimit(publicOrderAttempts, getClientIp(req), 120, 10 * 60 * 1000)) {
@@ -2688,14 +3194,48 @@ app.post('/api/public/order', async (req: Request, res: Response) => {
     };
   });
 
-  const total = normalizedItems.reduce((sum, it) => sum + it.subtotal, 0);
+  const itemsSubtotal = normalizedItems.reduce((sum, it) => sum + it.subtotal, 0);
+  const rawMode = String(d.deliveryMode ?? d.delivery_mode ?? '').trim().toUpperCase();
+  const deliveryMode: 'DELIVERY' | 'PICKUP' | undefined =
+    rawMode === 'DELIVERY' || rawMode === 'DELIVERY_ORDER' || rawMode === 'ANTAR'
+      ? 'DELIVERY'
+      : rawMode === 'PICKUP' || rawMode === 'AMBIL'
+        ? 'PICKUP'
+        : undefined;
+  const rawDistance = d.distanceKm ?? d.distance_km;
+  const distanceKm =
+    typeof rawDistance === 'number' && Number.isFinite(rawDistance) && rawDistance > 0
+      ? Math.round(rawDistance * 10) / 10
+      : undefined;
+  const rawFee = d.deliveryFee ?? d.delivery_fee ?? d.ongkir;
+  const deliveryFee =
+    deliveryMode === 'PICKUP'
+      ? 0
+      : typeof rawFee === 'number' && Number.isFinite(rawFee) && rawFee > 0
+        ? Math.round(rawFee)
+        : 0;
+  const resolvedMode: 'DELIVERY' | 'PICKUP' | undefined =
+    deliveryMode || (deliveryFee > 0 ? 'DELIVERY' : undefined);
+  const total = itemsSubtotal + deliveryFee;
+
   const nowIso = new Date().toISOString();
   const orderId = `MKT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
   const customerName = String(d.customerName ?? d.nama_pembeli ?? 'Pembeli KDKMP Mart').trim();
   const customerPhone = String(d.customerPhone ?? d.no_hp ?? '').trim();
   const customerAddress = String(d.customerAddress ?? d.alamat ?? '').trim();
   const paymentMethod = String(d.paymentMethod ?? d.metode_bayar ?? 'COD').trim();
-  const notes = String(d.notes ?? d.catatan ?? '').trim();
+  const rawNotes = String(d.notes ?? d.catatan ?? '').trim();
+  // Compact tag keeps Google Sheets Order_Marketplace 100% backward-compatible with zero new columns
+  let deliveryTag = '';
+  if (resolvedMode === 'DELIVERY') {
+    const tagParts = ['DELIVERY'];
+    if (distanceKm !== undefined) tagParts.push(`${distanceKm} km`);
+    if (deliveryFee > 0) tagParts.push(`Transport Rp${deliveryFee.toLocaleString('id-ID')}`);
+    deliveryTag = `[${tagParts.join(' · ')}]`;
+  } else if (resolvedMode === 'PICKUP') {
+    deliveryTag = '[PICKUP]';
+  }
+  const notes = [deliveryTag, rawNotes].filter(Boolean).join(' ').slice(0, 450);
 
   const orderRow: Record<string, unknown> = {
     order_id: orderId,
@@ -2706,11 +3246,17 @@ app.post('/api/public/order', async (req: Request, res: Response) => {
     metode_bayar: paymentMethod,
     catatan: notes,
     items_json: JSON.stringify(normalizedItems),
+    items_subtotal: itemsSubtotal,
+    ...(resolvedMode ? { delivery_mode: resolvedMode } : {}),
+    ...(distanceKm !== undefined ? { distance_km: distanceKm } : {}),
+    ...(deliveryFee > 0 ? { delivery_fee: deliveryFee } : {}),
     total,
     status_order: 'BARU',
     pos_ref_id: '',
     processed_by: '',
     processed_at: '',
+    tenant_id: activeTenant || requestedTenant || '',
+    ...(Boolean(getCentralGasConfig().url) ? { _gasPending: true } : {}),
   };
 
   liveStore.marketplaceOrders = [
@@ -2719,13 +3265,15 @@ app.post('/api/public/order', async (req: Request, res: Response) => {
   ].slice(0, 300);
   saveLiveStore(liveStore);
 
-  broadcastSseEvent('marketplace-order', { order: orderRow });
+  const { _gasPending: _omitPending, ...publicOrderRow } = orderRow;
+  broadcastSseEvent('marketplace-order', { order: publicOrderRow });
 
-  // Non-blocking best-effort forward to shared Google Sheets Order_Marketplace
+  // Non-blocking best-effort forward to shared Google Sheets Order_Marketplace (auto-retried via _gasPending on failure)
   const central = getCentralGasConfig();
   const hasGasForward = Boolean(central.url);
   if (central.url) {
     const gasTargetUrl = central.url;
+    const envToken = (process.env.GAS_SYNC_TOKEN || '').trim();
     void fetchAppsScriptSafe(gasTargetUrl, {
       method: 'POST',
       body: JSON.stringify({
@@ -2739,16 +3287,35 @@ app.post('/api/public/order', async (req: Request, res: Response) => {
         notes,
         items: normalizedItems,
         total,
+        ...(envToken ? { syncToken: envToken } : {}),
       }),
-    }).catch(() => {
-      // Non-fatal: order is already preserved in liveStore.marketplaceOrders
-    });
+    })
+      .then((gasRes) => {
+        if (gasRes.status >= 200 && gasRes.status < 300) {
+          try {
+            const parsedGas = JSON.parse(gasRes.text) as { ok?: boolean };
+            if (parsedGas.ok) {
+              orderRow._gasPending = false;
+              saveLiveStore(liveStore);
+            }
+          } catch {
+            // keep _gasPending=true so next refresh retries
+          }
+        }
+      })
+      .catch(() => {
+        // Non-fatal: order is preserved in liveStore.marketplaceOrders with _gasPending=true
+      });
   }
 
   res.status(201).json({
     ok: true,
     order_id: orderId,
     status_order: 'BARU',
+    items_subtotal: itemsSubtotal,
+    ...(resolvedMode ? { delivery_mode: resolvedMode } : {}),
+    ...(distanceKm !== undefined ? { distance_km: distanceKm } : {}),
+    delivery_fee: deliveryFee,
     total,
     gasSynced: false,
     gasQueued: hasGasForward,
@@ -2822,6 +3389,7 @@ interface LiveAppSnapshot {
   loans: Array<Record<string, unknown>>;
   transactions: Array<Record<string, unknown>>;
   subsidyRecords: Array<Record<string, unknown>>;
+  rdkkRecipients: Array<Record<string, unknown>>;
   employees: Array<Record<string, unknown>>;
   attendance: Array<Record<string, unknown>>;
   stockLogs: Array<Record<string, unknown>>;
@@ -2863,6 +3431,7 @@ interface LiveStoreData {
   deletedEmployeeIds: string[];
   deletedArchiveIds: string[];
   deletedRequestIds: string[];
+  deletedRdkkIds: string[];
   state: LiveAppSnapshot;
 }
 
@@ -2874,6 +3443,7 @@ function createEmptyLiveSnapshot(): LiveAppSnapshot {
     loans: [],
     transactions: [],
     subsidyRecords: [],
+    rdkkRecipients: [],
     employees: [],
     attendance: [],
     stockLogs: [],
@@ -2920,6 +3490,7 @@ function loadLiveStore(): LiveStoreData {
     deletedEmployeeIds: [],
     deletedArchiveIds: [],
     deletedRequestIds: [],
+    deletedRdkkIds: [],
     state: createEmptyLiveSnapshot(),
   };
   try {
@@ -2984,6 +3555,9 @@ function loadLiveStore(): LiveStoreData {
         : Array.isArray(parsed.deletedRequestIds)
           ? parsed.deletedRequestIds.map(String).slice(-200)
           : [],
+      deletedRdkkIds: Array.isArray(parsed.deletedRdkkIds)
+        ? parsed.deletedRdkkIds.map(String).slice(-500)
+        : [],
       state: {
         cashBooks: {
           retail: Number.isFinite(Number(cb.retail)) ? Number(cb.retail) : 1250000,
@@ -3003,6 +3577,7 @@ function loadLiveStore(): LiveStoreData {
           : Array.isArray(st.subsidyRecords)
             ? st.subsidyRecords
             : [],
+        rdkkRecipients: Array.isArray(st.rdkkRecipients) ? st.rdkkRecipients : [],
         employees: Array.isArray(st.employees) ? st.employees : [],
         attendance: needsCleanLaunchMigration
           ? []
@@ -3608,6 +4183,7 @@ const livePublishSchema = z.object({
       deletedEmployeeId: z.string().max(100).optional(),
       deletedArchiveId: z.string().max(100).optional(),
       deletedRequestId: z.string().max(100).optional(),
+      deletedRdkkId: z.string().max(100).optional(),
     })
     .optional(),
   state: z.record(z.string(), z.unknown()),
@@ -3726,6 +4302,7 @@ app.get('/api/live/state', (req: Request, res: Response) => {
     deletedEmployeeIds: liveStore.deletedEmployeeIds,
     deletedArchiveIds: liveStore.deletedArchiveIds,
     deletedRequestIds: liveStore.deletedRequestIds,
+    deletedRdkkIds: liveStore.deletedRdkkIds,
     state: sanitizeStateForViewer(liveStore.state, isAdminSession),
     onlineUsers: getOnlineUsersList(),
     activeSessions: getPublicActiveSessionsList(),
@@ -3815,6 +4392,7 @@ app.get('/api/live/stream', (req: Request, res: Response) => {
     deletedEmployeeIds: liveStore.deletedEmployeeIds,
     deletedArchiveIds: liveStore.deletedArchiveIds,
     deletedRequestIds: liveStore.deletedRequestIds,
+    deletedRdkkIds: liveStore.deletedRdkkIds,
     state: sanitizeStateForViewer(liveStore.state, Boolean(getValidSession(req))),
     onlineUsers: getOnlineUsersList(),
     activeSessions: getPublicActiveSessionsList(),
@@ -4598,6 +5176,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       deletedEmployeeIds: [],
       deletedArchiveIds: [],
       deletedRequestIds: [],
+      deletedRdkkIds: [],
       state: {
         cashBooks: {
           retail: Number.isFinite(Number(cb.retail)) ? Number(cb.retail) : fresh.cashBooks.retail,
@@ -4609,6 +5188,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
         loans: Array.isArray(inc.loans) ? inc.loans : [],
         transactions: Array.isArray(inc.transactions) ? inc.transactions : [],
         subsidyRecords: Array.isArray(inc.subsidyRecords) ? inc.subsidyRecords : [],
+        rdkkRecipients: Array.isArray(inc.rdkkRecipients) ? inc.rdkkRecipients : [],
         employees: Array.isArray(inc.employees) ? inc.employees : [],
         attendance: Array.isArray(inc.attendance) ? inc.attendance : [],
         stockLogs: Array.isArray(inc.stockLogs) ? inc.stockLogs : [],
@@ -4627,6 +5207,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       },
     };
     saveLiveStore(liveStore);
+    broadcastPublicCatalogUpdate('reset');
     broadcastSseEvent('update', {
       serverBootId: LIVE_SERVER_BOOT_ID,
       version: liveStore.version,
@@ -4654,8 +5235,10 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       action === 'employee-schedule' ||
       action === 'admin-request-review' ||
       action === 'price-update' ||
+      action === 'rdkk-update' ||
       flags?.deletedEmployeeId ||
-      flags?.deletedRequestId) &&
+      flags?.deletedRequestId ||
+      flags?.deletedRdkkId) &&
     !hasAdminSession
   ) {
     res.status(401).json({
@@ -4708,12 +5291,18 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       new Set([...liveStore.deletedRequestIds, flags.deletedRequestId])
     ).slice(-200);
   }
+  if (flags?.deletedRdkkId && hasAdminSession) {
+    liveStore.deletedRdkkIds = Array.from(
+      new Set([...(liveStore.deletedRdkkIds || []), flags.deletedRdkkId])
+    ).slice(-500);
+  }
 
   const sarprasTombstones = new Set(liveStore.deletedSarprasIds);
   const vehicleTombstones = new Set(liveStore.deletedVehicleIds);
   const employeeTombstones = new Set(liveStore.deletedEmployeeIds);
   const archiveTombstones = new Set(liveStore.deletedArchiveIds);
   const requestTombstones = new Set(liveStore.deletedRequestIds);
+  const rdkkTombstones = new Set(liveStore.deletedRdkkIds || []);
 
   if (!liveStore.initialized) {
     const cb = (inc.cashBooks || {}) as Partial<LiveAppSnapshot['cashBooks']>;
@@ -4728,6 +5317,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       loans: Array.isArray(inc.loans) ? inc.loans : [],
       transactions: Array.isArray(inc.transactions) ? inc.transactions : [],
       subsidyRecords: Array.isArray(inc.subsidyRecords) ? inc.subsidyRecords : [],
+      rdkkRecipients: Array.isArray(inc.rdkkRecipients) && hasAdminSession ? inc.rdkkRecipients : [],
       employees: Array.isArray(inc.employees) ? inc.employees : [],
       attendance: Array.isArray(inc.attendance) ? inc.attendance : [],
       stockLogs: Array.isArray(inc.stockLogs) ? inc.stockLogs : [],
@@ -4748,6 +5338,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
     liveStore.version += 1;
     liveStore.updatedAt = new Date().toISOString();
     saveLiveStore(liveStore);
+    broadcastPublicCatalogUpdate('init');
 
     const centralInit = getCentralGasConfig();
     broadcastSseEvent('update', {
@@ -4766,6 +5357,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
       deletedEmployeeIds: liveStore.deletedEmployeeIds,
       deletedArchiveIds: liveStore.deletedArchiveIds,
       deletedRequestIds: liveStore.deletedRequestIds,
+      deletedRdkkIds: liveStore.deletedRdkkIds,
       delta: sanitizeStateForViewer(liveStore.state, false),
     });
     res.json({ ok: true, serverBootId: LIVE_SERVER_BOOT_ID, version: liveStore.version, updatedAt: liveStore.updatedAt });
@@ -4964,6 +5556,14 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   });
   liveStore.state.employees = empMerge.merged;
 
+  // Merge master e-RDKK pupuk recipients (only authenticated Admin session can add/edit/remove master RDKK rows)
+  const sanitizedIncomingRdkk = hasAdminSession ? inc.rdkkRecipients : undefined;
+  const rdkkMerge = mergeArrayById(liveStore.state.rdkkRecipients || [], sanitizedIncomingRdkk, {
+    tombstones: rdkkTombstones,
+    maxItems: 5000,
+  });
+  liveStore.state.rdkkRecipients = rdkkMerge.merged;
+
   // Merge adminRequests: non-admin can only submit 'Menunggu Admin' requests; only Admin can review/approve/reject
   const existingReqMap = new Map<string, Record<string, unknown>>();
   for (const r of liveStore.state.adminRequests || []) {
@@ -5135,6 +5735,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
     ...(changedLoans.length ? { loans: changedLoans } : {}),
     ...(trxMerge.changedItems.length ? { transactions: trxMerge.changedItems } : {}),
     ...(subMerge.changedItems.length ? { subsidyRecords: subMerge.changedItems } : {}),
+    ...(rdkkMerge.changedItems.length ? { rdkkRecipients: rdkkMerge.changedItems } : {}),
     ...(attMerge.changedItems.length ? { attendance: attMerge.changedItems } : {}),
     ...(stkMerge.changedItems.length ? { stockLogs: stkMerge.changedItems } : {}),
     ...(grcMerge.changedItems.length ? { goodsReceipts: grcMerge.changedItems } : {}),
@@ -5150,6 +5751,9 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
   };
 
   const centralAfter = getCentralGasConfig();
+  if (changedProducts.length > 0 || action === 'cloud-pull') {
+    broadcastPublicCatalogUpdate(action || 'stock-updated');
+  }
   broadcastSseEvent('update', {
     serverBootId: LIVE_SERVER_BOOT_ID,
     version: liveStore.version,
@@ -5166,6 +5770,7 @@ app.post('/api/live/publish', (req: Request, res: Response) => {
     deletedEmployeeIds: liveStore.deletedEmployeeIds,
     deletedArchiveIds: liveStore.deletedArchiveIds,
     deletedRequestIds: liveStore.deletedRequestIds,
+    deletedRdkkIds: liveStore.deletedRdkkIds,
     delta,
   });
 

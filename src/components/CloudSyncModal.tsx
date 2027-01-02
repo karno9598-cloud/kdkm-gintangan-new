@@ -644,15 +644,16 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       '1. Mode Direct Bridge (Server Internal KDKMP):',
       `   - Info Toko: GET ${cfg.endpoints.bridgeInfo}`,
       `   - Katalog Publik: GET ${cfg.endpoints.bridgeCatalog}`,
-      `   - Kirim Pesanan Checkout: POST ${cfg.endpoints.bridgeCreateOrder} (body JSON: { tenantId: "${cfg.tenantId}", customerName, customerPhone, customerAddress, paymentMethod, notes, items: [{ productId, sku, name, qty, price }] })`,
+      `   - Stream Stok Ready Realtime (SSE): GET ${cfg.endpoints.bridgeCatalog.replace(/\/catalog$/, '/stream')}`,
+      `   - Kirim Pesanan Checkout: POST ${cfg.endpoints.bridgeCreateOrder} (body JSON: { tenantId: "${cfg.tenantId}", customerName, customerPhone, customerAddress, paymentMethod, deliveryMode, distanceKm, deliveryFee, notes, items: [{ productId, sku, name, qty, price }] })`,
       '',
       cfg.gasWebAppUrl
         ? [
-            '2. Mode Google Sheets Gatekeeper (Code.gs v10.0 — 1 Spreadsheet untuk Internal + Mart):',
+            '2. Mode Google Sheets Gatekeeper (Code.gs v10.3 — 1 Spreadsheet untuk Internal + Mart):',
             `   - GAS Web App URL: ${cfg.gasWebAppUrl}`,
             `   - Ping & Profil: GET ${cfg.endpoints.gasPing}`,
             `   - Katalog Publik (cache 10 menit, filter status_tampil !== 'ARSIP'): GET ${cfg.endpoints.gasGetCatalog}`,
-            `   - Kirim Order ke tab Order_Marketplace: POST ${cfg.gasWebAppUrl} dengan body JSON { action: "createOrder", tenantId: "${cfg.tenantId}", customerName, customerPhone, customerAddress, paymentMethod, notes, items } (tanpa API_TOKEN admin).`,
+            `   - Kirim Order ke tab Order_Marketplace: POST ${cfg.gasWebAppUrl} dengan body JSON { action: "createOrder", tenantId: "${cfg.tenantId}", customerName, customerPhone, customerAddress, paymentMethod, deliveryMode, distanceKm, deliveryFee, notes, items } (tanpa API_TOKEN admin).`,
           ].join('\n')
         : '2. Gunakan juga dukungan opsional Google Apps Script URL (?action=getCatalog & POST action=createOrder) jika diisi di pengaturan KDKMP Mart.',
       '',
@@ -909,7 +910,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                 <div className="pt-2.5 border-t border-slate-100 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-slate-700">
-                      Script Backend Google Apps Script (Code.gs v10.0)
+                      Script Backend Google Apps Script (Code.gs v10.3)
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button

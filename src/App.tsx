@@ -38,6 +38,7 @@ import type {
   LoginLog,
   MarketplaceOrder,
   Product,
+  RdkkRecipient,
   ReportAiAnalysis,
   ReportArchive,
   ReportExportStatus,
@@ -87,10 +88,15 @@ import {
   safeNum,
   triggerDownloadBlob,
 } from './lib/format';
-import { checkSubsidyQuotaRule, getSubsidyUsageForKK } from './lib/subsidyRules';
+import {
+  checkIpubersQuotaRule,
+  checkSubsidyQuotaRule,
+  getSubsidyUsageForKK,
+} from './lib/subsidyRules';
 import type { ComprehensiveReportData, ReportPeriod } from './lib/reports';
 import {
   countPendingSync,
+  flushOutboxQueue,
   publishCatalogToCloud,
   pullCloudViaProxy,
   pushCloudViaProxy,
@@ -192,6 +198,7 @@ import type {
 import type { SarprasInspectPayload, SarprasSavePayload } from './views/SarprasView';
 import type { VehicleLogPayload, VehicleSavePayload } from './views/KendaraanView';
 import type { CloseShiftPayload, OpenShiftPayload } from './views/KeuanganView';
+import type { SubsidiSubmitPayload } from './views/SubsidiView';
 
 const DashboardView = lazy(() =>
   import('./views/DashboardView').then((m) => ({ default: m.DashboardView }))
@@ -941,6 +948,7 @@ export default function App() {
             deletedEmployeeIds: liveEnvelope.deletedEmployeeIds,
             deletedArchiveIds: liveEnvelope.deletedArchiveIds,
             deletedRequestIds: liveEnvelope.deletedRequestIds,
+            deletedRdkkIds: liveEnvelope.deletedRdkkIds,
             ...(needsCleanLaunch ? { isReset: true } : {}),
           });
           if (needsCleanLaunch) {
@@ -1215,6 +1223,7 @@ export default function App() {
                 deletedEmployeeIds: payload.deletedEmployeeIds,
                 deletedArchiveIds: payload.deletedArchiveIds,
                 deletedRequestIds: payload.deletedRequestIds,
+                deletedRdkkIds: payload.deletedRdkkIds,
                 ...(needsClientClean ? { isReset: true } : {}),
               });
               const finalState = needsClientClean
@@ -1314,6 +1323,35 @@ export default function App() {
           notify(
             `Pesanan baru dari KDKMP Mart: ${incoming.orderId} (${incoming.customerName} · ${formatRp(incoming.total)})`,
             'info'
+          );
+        } catch {
+          // ignore malformed event
+        }
+      });
+
+      es.addEventListener('marketplace-order-updated', (ev) => {
+        if (closed) return;
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as {
+            orderId?: string;
+            statusOrder?: MarketplaceOrder['statusOrder'];
+            posRefId?: string;
+            processedBy?: string;
+            processedAt?: string;
+          };
+          if (!payload.orderId || !payload.statusOrder) return;
+          setMarketplaceOrders((prev) =>
+            prev.map((o) =>
+              o.orderId === payload.orderId
+                ? {
+                    ...o,
+                    statusOrder: payload.statusOrder!,
+                    posRefId: payload.posRefId ?? o.posRefId,
+                    processedBy: payload.processedBy ?? o.processedBy,
+                    processedAt: payload.processedAt ?? o.processedAt,
+                  }
+                : o
+            )
           );
         } catch {
           // ignore malformed event
@@ -1458,6 +1496,7 @@ export default function App() {
                   deletedEmployeeIds: full.deletedEmployeeIds,
                   deletedArchiveIds: full.deletedArchiveIds,
                   deletedRequestIds: full.deletedRequestIds,
+                  deletedRdkkIds: full.deletedRdkkIds,
                 });
                 stateRef.current = merged;
                 return merged;
@@ -1480,6 +1519,7 @@ export default function App() {
                 deletedEmployeeIds: payload.deletedEmployeeIds,
                 deletedArchiveIds: payload.deletedArchiveIds,
                 deletedRequestIds: payload.deletedRequestIds,
+                deletedRdkkIds: payload.deletedRdkkIds,
                 isReset: Boolean(payload.reset),
               });
               stateRef.current = merged;
@@ -1585,6 +1625,7 @@ export default function App() {
                 deletedEmployeeIds: full.deletedEmployeeIds,
                 deletedArchiveIds: full.deletedArchiveIds,
                 deletedRequestIds: full.deletedRequestIds,
+                deletedRdkkIds: full.deletedRdkkIds,
               });
               stateRef.current = merged;
               return merged;
@@ -2055,6 +2096,7 @@ export default function App() {
   const captureSyncedIds = (snapshot: AppState) => ({
     tx: new Set(snapshot.transactions.filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     sub: new Set(snapshot.subsidyRecords.filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
+    rdkk: new Set((snapshot.rdkkRecipients || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     att: new Set(snapshot.attendance.filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     emp: new Set((snapshot.employees || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
     prod: new Set((snapshot.products || []).filter((x) => x.syncStatus === 'pending').map((x) => x.id)),
@@ -2083,6 +2125,9 @@ export default function App() {
         transactions: prev.transactions.map((x) => (ids.tx.has(x.id) ? { ...x, syncStatus: 'synced' } : x)),
         subsidyRecords: prev.subsidyRecords.map((x) =>
           ids.sub.has(x.id) ? { ...x, syncStatus: 'synced' } : x
+        ),
+        rdkkRecipients: (prev.rdkkRecipients || []).map((x) =>
+          ids.rdkk.has(x.id) ? { ...x, syncStatus: 'synced' } : x
         ),
         attendance: prev.attendance.map((x) => (ids.att.has(x.id) ? { ...x, syncStatus: 'synced' } : x)),
         employees: (prev.employees || []).map((x) =>
@@ -2136,7 +2181,8 @@ export default function App() {
         transactions: next.transactions.filter((x) => ids.tx.has(x.id)),
         subsidyRecords: next.subsidyRecords
           .filter((x) => ids.sub.has(x.id))
-          .map((x) => ({ ...x, ktpPhoto: '', kkPhoto: '' })),
+          .map((x) => ({ ...x, ktpPhoto: '', kkPhoto: '', selfiePhoto: '' })),
+        rdkkRecipients: (next.rdkkRecipients || []).filter((x) => ids.rdkk.has(x.id)),
         attendance: next.attendance
           .filter((x) => ids.att.has(x.id))
           .map((x) => ({ ...x, photo: '' })),
@@ -2291,6 +2337,19 @@ export default function App() {
           }) => {
             if (!data?.ok) return;
             await applyCentralGasConfig(data.sharedGasUrl, data.source, data.hasServerToken);
+            const activeTarget = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
+            if (activeTarget && !tenantMismatchRef.current) {
+              void flushOutboxQueue({
+                tenantId: tenantRef.current.tenantId,
+                endpointUrl: activeTarget,
+                syncToken: tenantRef.current.apiToken || undefined,
+                adminToken: adminTokenRef.current || undefined,
+              }).then((obxRes) => {
+                if (obxRes.errorCode === 'TENANT_MISMATCH') {
+                  setTenantMismatchError(obxRes.error || 'TENANT_MISMATCH');
+                }
+              });
+            }
             if (
               gasConfigRef.current.url &&
               (stateRef.current.activeLogin || isAdminAuthenticated) &&
@@ -2364,9 +2423,19 @@ export default function App() {
       setGasConfig(nextCfg);
       await saveStoredGasConfig(nextCfg);
       markSyncedByIds(uploadedIds);
+      const obxRes = await flushOutboxQueue({
+        tenantId: tenantRef.current.tenantId,
+        endpointUrl: targetUrl,
+        syncToken: syncToken || tenantRef.current.apiToken || undefined,
+        adminToken: adminToken || undefined,
+      });
+      if (obxRes.errorCode === 'TENANT_MISMATCH') {
+        setTenantMismatchError(obxRes.error || 'TENANT_MISMATCH');
+      }
+      const totalSynced = (res.syncedCount || 0) + obxRes.flushed;
       notify(
-        res.syncedCount
-          ? `${res.syncedCount} item tersinkron ke akun pusat Google Sheets & Drive.`
+        totalSynced
+          ? `${totalSynced} item tersinkron ke akun pusat Google Sheets & Drive.`
           : 'Semua data sudah tersinkron dengan akun pusat.'
       );
     } catch (err) {
@@ -2518,16 +2587,33 @@ export default function App() {
     setCentralGasSource('none');
   }, [replaceTenantConfig]);
 
-  const syncPublicCatalogSilent = useCallback(async (productsList: Product[]) => {
+  const catalogSyncTimerRef = useRef<number | null>(null);
+  const syncPublicCatalogSilent = useCallback((productsList: Product[]) => {
     const targetUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
     if (!targetUrl || !adminTokenRef.current || !navigator.onLine || tenantMismatchRef.current) return;
-    await publishCatalogToCloud({
-      url: targetUrl,
-      syncToken: tenantRef.current.apiToken || undefined,
-      tenantId: tenantRef.current.tenantId,
-      adminToken: adminTokenRef.current,
-      products: productsList,
-    }).catch(() => {});
+    if (catalogSyncTimerRef.current) {
+      window.clearTimeout(catalogSyncTimerRef.current);
+    }
+    catalogSyncTimerRef.current = window.setTimeout(() => {
+      catalogSyncTimerRef.current = null;
+      const latestUrl = (gasConfigRef.current.url || tenantRef.current.gasWebAppUrl).trim();
+      if (!latestUrl || !adminTokenRef.current || !navigator.onLine || tenantMismatchRef.current) return;
+      void publishCatalogToCloud({
+        url: latestUrl,
+        syncToken: tenantRef.current.apiToken || undefined,
+        tenantId: tenantRef.current.tenantId,
+        adminToken: adminTokenRef.current,
+        products: productsList,
+      }).catch(() => {});
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (catalogSyncTimerRef.current) {
+        window.clearTimeout(catalogSyncTimerRef.current);
+      }
+    };
   }, []);
 
   const handleSaveMartLink = useCallback(
@@ -2811,7 +2897,20 @@ export default function App() {
       const posRefId = genIdempotencyKey('TRX');
       const nowIso = new Date().toISOString();
       const cashierName = prev.activeLogin?.name || adminUsername || 'Kasir';
-      const total = mappedItems.reduce((sum, it) => sum + it.qty * it.price, 0);
+      const itemsSubtotal = mappedItems.reduce((sum, it) => sum + it.qty * it.price, 0);
+      const deliveryFee =
+        order.deliveryMode === 'PICKUP'
+          ? 0
+          : Math.max(0, Math.round(safeNum(order.deliveryFee, 0)));
+      const total = itemsSubtotal + deliveryFee;
+      const deliveryNoteLabel =
+        deliveryFee > 0
+          ? ` · Delivery${order.distanceKm ? ` ${order.distanceKm} km` : ''} (Transport ${formatRp(deliveryFee)})`
+          : order.deliveryMode === 'PICKUP'
+            ? ' · Ambil di Toko'
+            : order.deliveryMode === 'DELIVERY'
+              ? ` · Delivery${order.distanceKm ? ` ${order.distanceKm} km` : ''}`
+              : '';
       const payMethodText = order.paymentMethod || '';
       const methodNorm: Transaction['method'] = /qris/i.test(payMethodText)
         ? 'QRIS'
@@ -2819,21 +2918,33 @@ export default function App() {
           ? 'Transfer'
           : 'Tunai';
 
+      const trxItems: Transaction['items'] = mappedItems.map((it) => ({
+        id: it.productId,
+        name: it.name,
+        qty: it.qty,
+        price: it.price,
+      }));
+      if (deliveryFee > 0) {
+        trxItems.push({
+          id: 'DELIVERY_FEE',
+          name: order.distanceKm
+            ? `Uang Transport / Delivery (${order.distanceKm} km)`
+            : 'Uang Transport / Delivery',
+          qty: 1,
+          price: deliveryFee,
+        });
+      }
+
       const trx: Transaction = {
         id: posRefId,
         date: nowIso,
-        items: mappedItems.map((it) => ({
-          id: it.productId,
-          name: it.name,
-          qty: it.qty,
-          price: it.price,
-        })),
+        items: trxItems,
         total,
         paid: total,
         change: 0,
         method: methodNorm,
         cashier: cashierName,
-        paymentNote: `Order Marketplace ${order.orderId} (${order.customerName})`,
+        paymentNote: `Order Marketplace ${order.orderId} (${order.customerName})${deliveryNoteLabel}`,
         syncStatus: 'pending',
       };
 
@@ -2842,7 +2953,7 @@ export default function App() {
         const hit = mappedItems.filter((it) => it.productId === p.id);
         if (hit.length === 0) return p;
         const totalDeduct = hit.reduce((s, it) => s + it.qty, 0);
-        return { ...p, stock: Math.max(0, safeNum(p.stock) - totalDeduct) };
+        return { ...p, stock: Math.max(0, safeNum(p.stock) - totalDeduct), syncStatus: 'pending' as const };
       });
 
       const newStockLogs: StockLog[] = mappedItems.map((it) => ({
@@ -2870,13 +2981,13 @@ export default function App() {
         'Masuk',
         total,
         posRefId,
-        `Marketplace ${order.orderId} (${order.customerName})`
+        `Marketplace ${order.orderId} (${order.customerName})${deliveryFee > 0 ? ` + Transport ${formatRp(deliveryFee)}` : ''}`
       );
       next = appendAudit(
         next,
         'Order Marketplace → POS',
         posRefId,
-        `${order.orderId} · ${order.customerName} · ${formatRp(total)}`,
+        `${order.orderId} · ${order.customerName} · ${formatRp(total)}${deliveryNoteLabel}`,
         role
       );
       stateRef.current = next;
@@ -3018,7 +3129,7 @@ export default function App() {
     const changedIds = payload.items.map((it) => it.id);
     const updatedProducts = prev.products.map((p) => {
       const match = payload.items.find((it) => it.id === p.id);
-      return match ? { ...p, stock: Math.max(0, safeNum(p.stock) - match.qty) } : p;
+      return match ? { ...p, stock: Math.max(0, safeNum(p.stock) - match.qty), syncStatus: 'pending' as const } : p;
     });
     let next: AppState = {
       ...prev,
@@ -3054,6 +3165,7 @@ export default function App() {
       },
       { flags: { changedProductIds: changedIds } }
     );
+    syncPublicCatalogSilent(updatedProducts);
 
     const receiptText = [
       `STRUK PENJUALAN ${tenantRef.current.coopName.toUpperCase()}`,
@@ -3109,6 +3221,7 @@ export default function App() {
               ...m.savings,
               [jenis]: safeNum(m.savings[jenis]) + (type === 'Masuk' ? amount : -amount),
             },
+            syncStatus: 'pending' as const,
           }
         : m
     );
@@ -3206,20 +3319,63 @@ export default function App() {
     notify('Angsuran berhasil dicatat.');
   };
 
-  const handleSubsidiSubmit = (payload: {
-    itemId: string;
-    nik: string;
-    kk: string;
-    name: string;
-    address: string;
-    qty: number;
-    ktpPhoto: string;
-    kkPhoto: string;
-    ktpDriveUrl?: string;
-    kkDriveUrl?: string;
-    receiptDateISO?: string;
-    receiptMonthKey?: string;
-  }) => {
+  const handleSaveRdkk = (nextList: RdkkRecipient[], summary: string) => {
+    if (!isAdminAuthenticated || readOnly) {
+      notify('Hanya Admin terverifikasi yang dapat mengelola data e-RDKK Pupuk.', 'error');
+      return;
+    }
+    const prev = stateRef.current;
+    const stampedList = nextList.map((r) => ({ ...r }));
+    const changedItems = stampedList.filter((r) => r.syncStatus === 'pending');
+    const next = appendAudit(
+      { ...prev, rdkkRecipients: stampedList },
+      'Update e-RDKK Pupuk',
+      `RDKK-${stampedList.length}`,
+      summary,
+      role
+    );
+    stateRef.current = next;
+    setState(next);
+    void saveStoredState(next);
+
+    emitLiveDelta('rdkk-update', summary, {
+      rdkkRecipients: changedItems.length > 0 ? changedItems : stampedList,
+      auditLogs: next.auditLogs.slice(0, 1),
+    });
+    notify(summary);
+  };
+
+  const handleRemoveRdkk = (id: string) => {
+    if (!isAdminAuthenticated || readOnly) {
+      notify('Hanya Admin terverifikasi yang dapat menghapus data petani e-RDKK.', 'error');
+      return;
+    }
+    const prev = stateRef.current;
+    const existing = prev.rdkkRecipients || [];
+    const target = existing.find((r) => r.id === id);
+    if (!target) return;
+    const updatedList = existing.filter((r) => r.id !== id);
+    const next = appendAudit(
+      { ...prev, rdkkRecipients: updatedList },
+      'Hapus e-RDKK Petani',
+      id,
+      `${target.nama} (${maskId(target.nik)} · ${target.kelompokTani})`,
+      role
+    );
+    stateRef.current = next;
+    setState(next);
+    void saveStoredState(next);
+
+    emitLiveDelta(
+      'rdkk-update',
+      `Hapus petani e-RDKK: ${target.nama}`,
+      { auditLogs: next.auditLogs.slice(0, 1) },
+      { flags: { deletedRdkkId: id } }
+    );
+    notify(`Data petani ${target.nama} dihapus dari daftar e-RDKK.`, 'info');
+  };
+
+  const handleSubsidiSubmit = (payload: SubsidiSubmitPayload) => {
     if (readOnly) return;
     const prev = stateRef.current;
     const product = prev.products.find((p) => p.id === payload.itemId);
@@ -3243,27 +3399,48 @@ export default function App() {
       }
     }
 
-    const check = checkSubsidyQuotaRule(
-      prev.subsidyRecords,
-      payload.kk,
-      payload.nik,
-      payload.itemId,
-      payload.qty,
-      hasAdminCustomDate ? recordDateIso : undefined
-    );
-    if (!check.ok) {
-      notify(check.reason || 'Kuota subsidi ditolak.', 'error');
-      return;
+    const isIpubers = payload.programType === 'ipubers';
+    if (isIpubers) {
+      const ipubersCheck = checkIpubersQuotaRule({
+        rdkkRecipients: prev.rdkkRecipients || [],
+        records: prev.subsidyRecords,
+        products: prev.products,
+        nik: payload.nik,
+        product,
+        qty: payload.qty,
+      });
+      if (!ipubersCheck.ok) {
+        notify(ipubersCheck.reason || 'Kuota e-RDKK pupuk ditolak.', 'error');
+        return;
+      }
+    } else {
+      const check = checkSubsidyQuotaRule(
+        prev.subsidyRecords,
+        payload.kk,
+        payload.nik,
+        payload.itemId,
+        payload.qty,
+        hasAdminCustomDate ? recordDateIso : undefined
+      );
+      if (!check.ok) {
+        notify(check.reason || 'Kuota subsidi ditolak.', 'error');
+        return;
+      }
     }
+
     const id = genIdempotencyKey('SUB');
     const total = payload.qty * safeNum(product.sellPrice);
-    const prevWeek = getSubsidyUsageForKK(
-      prev.subsidyRecords,
-      payload.kk,
-      'P002',
-      7,
-      hasAdminCustomDate ? recordDateIso : undefined
-    );
+    const prevWeek =
+      !isIpubers && product.id === 'P002'
+        ? getSubsidyUsageForKK(
+            prev.subsidyRecords,
+            payload.kk,
+            'P002',
+            7,
+            hasAdminCustomDate ? recordDateIso : undefined
+          )
+        : { qty: 0, niks: [] as string[], records: [] as SubsidyRecord[] };
+
     const record: SubsidyRecord = {
       id,
       date: recordDateIso,
@@ -3278,23 +3455,35 @@ export default function App() {
       total,
       ktpPhoto: payload.ktpPhoto,
       kkPhoto: payload.kkPhoto,
+      ...(payload.selfiePhoto ? { selfiePhoto: payload.selfiePhoto } : {}),
       ...(payload.ktpDriveUrl ? { ktpDriveUrl: payload.ktpDriveUrl } : {}),
       ...(payload.kkDriveUrl ? { kkDriveUrl: payload.kkDriveUrl } : {}),
+      programType: isIpubers ? 'ipubers' : 'umum',
+      ...(payload.rdkkId ? { rdkkId: payload.rdkkId } : {}),
+      ...(payload.kelompokTani ? { kelompokTani: payload.kelompokTani } : {}),
+      ...(payload.fertilizerType ? { fertilizerType: payload.fertilizerType } : {}),
+      ...(payload.unitKg !== undefined ? { unitKg: payload.unitKg } : {}),
+      ...(payload.musimTanam ? { musimTanam: payload.musimTanam } : {}),
+      ...(typeof payload.lat === 'number' ? { lat: payload.lat } : {}),
+      ...(typeof payload.lng === 'number' ? { lng: payload.lng } : {}),
       verifiedBy: role,
       syncStatus: 'pending',
     };
 
     const updatedProducts = prev.products.map((p) =>
-      p.id === product.id ? { ...p, stock: Math.max(0, safeNum(p.stock) - payload.qty) } : p
+      p.id === product.id ? { ...p, stock: Math.max(0, safeNum(p.stock) - payload.qty), syncStatus: 'pending' as const } : p
     );
     let next: AppState = {
       ...prev,
       products: updatedProducts,
       subsidyRecords: [record, ...prev.subsidyRecords],
     };
-    next = applyCashLog(next, 'subsidi', 'Masuk', total, id, `Tebusan ${product.name} x${payload.qty} - ${record.name}`);
+    const cashNote = isIpubers
+      ? `Tebusan Pupuk i-Pubers ${product.name} x${payload.qty} (${payload.unitKg || 0}kg) - ${record.name}${payload.kelompokTani ? ` [${payload.kelompokTani}]` : ''}`
+      : `Tebusan ${product.name} x${payload.qty} - ${record.name}`;
+    next = applyCashLog(next, 'subsidi', 'Masuk', total, id, cashNote);
     let auditCount = 1;
-    if (product.id === 'P002' && prevWeek.qty > 0 && !prevWeek.niks.includes(payload.nik)) {
+    if (!isIpubers && product.id === 'P002' && prevWeek.qty > 0 && !prevWeek.niks.includes(payload.nik)) {
       next = appendAudit(
         next,
         'Subsidi KK Beda KTP',
@@ -3304,11 +3493,14 @@ export default function App() {
       );
       auditCount += 1;
     }
+    const auditDetail = isIpubers
+      ? `[i-Pubers] ${record.name} (${maskId(record.nik)}) · ${payload.kelompokTani || '-'} · ${product.name} x${payload.qty} (${payload.unitKg || 0} kg)${hasAdminCustomDate ? ` · Tgl: ${formatDateTimeID(recordDateIso)}` : ''}`
+      : `${record.name} (${maskId(record.kk)}) ${product.name} x${payload.qty}${hasAdminCustomDate ? ` · Tgl penerimaan: ${formatDateTimeID(recordDateIso)}` : ''}`;
     next = appendAudit(
       next,
-      'Distribusi Subsidi',
+      isIpubers ? 'Penyaluran Pupuk i-Pubers' : 'Distribusi Subsidi',
       id,
-      `${record.name} (${maskId(record.kk)}) ${product.name} x${payload.qty}${hasAdminCustomDate ? ` · Tgl penerimaan: ${formatDateTimeID(recordDateIso)}` : ''}`,
+      auditDetail,
       role
     );
     stateRef.current = next;
@@ -3316,7 +3508,9 @@ export default function App() {
 
     emitLiveDelta(
       'subsidi',
-      `Subsidi ${product.name} x${payload.qty} untuk ${record.name}`,
+      isIpubers
+        ? `Pupuk i-Pubers ${product.name} x${payload.qty} (${record.name})`
+        : `Subsidi ${product.name} x${payload.qty} untuk ${record.name}`,
       {
         products: updatedProducts.filter((p) => p.id === product.id),
         subsidyRecords: [record],
@@ -3325,26 +3519,40 @@ export default function App() {
       },
       { flags: { changedProductIds: [product.id] } }
     );
+    syncPublicCatalogSilent(updatedProducts);
 
     printSubsidyReceipt(record);
-    notify('Penyaluran subsidi berhasil disimpan.');
+    notify(
+      isIpubers
+        ? `Penebusan pupuk bersubsidi ${product.name} untuk ${record.name} berhasil disimpan.`
+        : 'Penyaluran subsidi berhasil disimpan.'
+    );
   };
 
   const printSubsidyReceipt = (r: SubsidyRecord) => {
+    const isIpubers = r.programType === 'ipubers';
     const txt = [
-      'TANDA TERIMA PENYALURAN SUBSIDI',
-      'KDKMP GINTANGAN BLIMBINGSARI, BANYUWANGI',
+      isIpubers
+        ? 'STRUK TEBUSAN PUPUK BERSUBSIDI (i-PUBERS)'
+        : 'TANDA TERIMA PENYALURAN SUBSIDI',
+      tenantRef.current.coopName.toUpperCase(),
+      ...(tenantRef.current.coopAddress ? [tenantRef.current.coopAddress] : []),
       `ID    : ${r.id}`,
       `Waktu : ${formatDateTimeID(r.date)}`,
       '--------------------------------',
       `Nama  : ${r.name}`,
       `NIK   : ${maskId(r.nik)}`,
-      `No KK : ${maskId(r.kk)}`,
-      `Barang: ${r.itemName} x${r.qty}`,
+      ...(r.kk && r.kk !== '-' ? [`No KK : ${maskId(r.kk)}`] : []),
+      ...(r.kelompokTani ? [`Poktan: ${r.kelompokTani}`] : []),
+      ...(r.musimTanam ? [`Musim : ${r.musimTanam}`] : []),
+      `Barang: ${r.itemName} x${r.qty}${r.unitKg ? ` (${r.unitKg} Kg)` : ''}`,
       `Total : ${formatRp(r.total)}`,
-      `Verif : ${r.verifiedBy}`,
+      `Verif : ${r.verifiedBy}${r.selfiePhoto || r.selfieDriveUrl ? ' (KTP + Selfie Wajah)' : ''}`,
     ].join('\n');
-    setReceipt({ title: 'Tanda Terima Subsidi', content: txt });
+    setReceipt({
+      title: isIpubers ? 'Struk Tebusan Pupuk (i-Pubers)' : 'Tanda Terima Subsidi',
+      content: txt,
+    });
   };
 
   const handleSaveEmployeeSchedule = (payload: EmployeeScheduleSavePayload) => {
@@ -4074,7 +4282,7 @@ export default function App() {
       syncStatus: 'pending',
     };
     const updatedProducts = prev.products.map((p) =>
-      p.id === prod.id ? { ...p, stock: safeNum(p.stock) + delta, batch: nextBatch } : p
+      p.id === prod.id ? { ...p, stock: safeNum(p.stock) + delta, batch: nextBatch, syncStatus: 'pending' as const } : p
     );
     const next = appendAudit(
       {
@@ -4196,6 +4404,7 @@ export default function App() {
             stock: safeNum(p.stock) + add.qty,
             batch: nextBatch,
             expDate: add.expDate || p.expDate,
+            syncStatus: 'pending' as const,
           };
         });
       }
@@ -6822,8 +7031,12 @@ export default function App() {
               products={state.products}
               records={state.subsidyRecords}
               members={state.members}
+              rdkkRecipients={state.rdkkRecipients || []}
               readOnly={readOnly}
               isAdmin={isAdminAuthenticated}
+              adminToken={isAdminAuthenticated ? adminToken : null}
+              onSaveRdkk={handleSaveRdkk}
+              onRemoveRdkk={handleRemoveRdkk}
               onSubmit={handleSubsidiSubmit}
               onPrintReceipt={printSubsidyReceipt}
               onOpenPhoto={(src, title) => setPhotoPreview({ src, title })}

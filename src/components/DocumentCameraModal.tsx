@@ -3,11 +3,13 @@ import { Camera, CameraOff, ImagePlus, SwitchCamera } from 'lucide-react';
 import { compressImageFile } from '../lib/format';
 import { Modal } from './Modal';
 
+export type CameraDocType = 'KTP' | 'KK' | 'SELFIE';
+
 interface DocumentCameraModalProps {
   open: boolean;
-  docType: 'KTP' | 'KK';
+  docType: CameraDocType;
   onClose: () => void;
-  onCapture: (dataUrl: string, docType: 'KTP' | 'KK') => void;
+  onCapture: (dataUrl: string, docType: CameraDocType) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -18,7 +20,10 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
   onCapture,
   onNotify,
 }) => {
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const isSelfie = docType === 'SELFIE';
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>(
+    isSelfie ? 'user' : 'environment'
+  );
   const [streaming, setStreaming] = useState(false);
   const [starting, setStarting] = useState(false);
   const [camError, setCamError] = useState('');
@@ -26,6 +31,12 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const cameraReqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (open) {
+      setFacingMode(docType === 'SELFIE' ? 'user' : 'environment');
+    }
+  }, [open, docType]);
 
   const stopStream = useCallback(() => {
     cameraReqIdRef.current += 1;
@@ -171,13 +182,16 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
     }
   };
 
+  const modalTitle =
+    docType === 'SELFIE'
+      ? 'Kamera Foto Wajah / Selfie Petani'
+      : docType === 'KK'
+        ? 'Kamera Foto Kartu Keluarga (KK)'
+        : 'Kamera Foto KTP';
+  const shortLabel = docType === 'SELFIE' ? 'Wajah / Selfie' : docType;
+
   return (
-    <Modal
-      open={open}
-      title={`Kamera Foto ${docType === 'KK' ? 'Kartu Keluarga (KK)' : 'KTP'}`}
-      onClose={handleClose}
-      maxWidth="max-w-xl"
-    >
+    <Modal open={open} title={modalTitle} onClose={handleClose} maxWidth="max-w-xl">
       <div className="space-y-3">
         <div className="relative w-full overflow-hidden rounded-2xl border border-slate-300 bg-slate-950 aspect-[4/3]">
           <video
@@ -192,14 +206,28 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
 
           {streaming && (
             <>
-              <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-red-700/90 px-2.5 py-1 text-[10px] font-bold text-white tracking-wide">
+              <div
+                className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold text-white tracking-wide ${
+                  isSelfie ? 'bg-emerald-700/90' : 'bg-red-700/90'
+                }`}
+              >
                 <span className="w-2 h-2 rounded-full bg-white" />
-                Kamera {docType}
+                Kamera {shortLabel}
               </div>
-              <div className="absolute inset-5 sm:inset-7 rounded-xl border-2 border-dashed border-white/75 pointer-events-none" />
+
+              {isSelfie ? (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <div className="w-44 h-56 sm:w-52 sm:h-64 rounded-full border-2 border-dashed border-emerald-300/90 shadow-[0_0_0_999px_rgba(2,6,23,0.38)]" />
+                </div>
+              ) : (
+                <div className="absolute inset-5 sm:inset-7 rounded-xl border-2 border-dashed border-white/75 pointer-events-none" />
+              )}
+
               <div className="absolute inset-x-3 bottom-2.5 text-center pointer-events-none">
                 <span className="inline-block rounded-lg bg-slate-950/75 px-3 py-1 text-[11px] font-medium text-white">
-                  Posisikan {docType} dalam bingkai — posisi bebas, otomatis diluruskan &amp; di-crop
+                  {isSelfie
+                    ? 'Posisikan wajah petani pembeli di dalam bingkai oval. Gunakan tombol Balik jika memakai kamera belakang.'
+                    : `Posisikan ${docType} dalam bingkai — posisi bebas, otomatis diluruskan & di-crop`}
                 </span>
               </div>
             </>
@@ -209,7 +237,7 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
             <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-slate-300 gap-2">
               <Camera className="w-8 h-8 text-slate-400" />
               <p className="text-xs font-semibold text-white">
-                {starting ? `Membuka kamera ${docType}...` : `Kamera Foto ${docType}`}
+                {starting ? `Membuka kamera ${shortLabel}...` : `Kamera ${shortLabel}`}
               </p>
               <p className="text-[11px] text-slate-300 max-w-xs leading-relaxed">
                 {camError || 'Menghubungkan ke kamera perangkat...'}
@@ -224,10 +252,12 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
               <button
                 type="button"
                 onClick={handleSnap}
-                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-red-800"
+                className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white ${
+                  isSelfie ? 'bg-emerald-700 hover:bg-emerald-800' : 'bg-red-700 hover:bg-red-800'
+                }`}
               >
                 <Camera className="w-4 h-4" />
-                Ambil Foto {docType}
+                Ambil Foto {shortLabel}
               </button>
               <button
                 type="button"
@@ -235,7 +265,7 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
                 className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 <SwitchCamera className="w-4 h-4" />
-                Balik
+                {facingMode === 'user' ? 'Kamera Belakang' : 'Kamera Depan'}
               </button>
             </>
           ) : (
@@ -256,7 +286,7 @@ export const DocumentCameraModal: React.FC<DocumentCameraModalProps> = ({
             <input
               type="file"
               accept="image/*"
-              capture="environment"
+              capture={isSelfie ? 'user' : 'environment'}
               className="hidden"
               onChange={handleFallbackFile}
             />
